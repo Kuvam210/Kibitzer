@@ -45,3 +45,11 @@ I define game and sync-cursor tables in SQLAlchemy and create them only through 
 The analysis module scores the position before and after each move at the configured fixed depth. Scores are recorded from the mover's perspective, and the engine's principal variation is saved as UCI moves so the evidence can be replayed from the saved FEN. Deterministic centipawn-loss thresholds produce move labels. The per-side accuracy score is the mean of `200 / (1 + exp(0.00368208 * loss_cp))` for that side's moves. This is a project-defined comparison score, not an external rating. The opening lasts through ply 20 unless remaining non-pawn material is at most 14 points, which marks the endgame; other later positions are middlegame. A loss of at least 100 cp is marked critical.
 
 The worker processes games one at a time with one Stockfish process. A unique `(game, engine name, depth)` key caches completed analysis; a different depth or engine identity creates a separate result. Companies keep raw inputs and derived results in separate tables so analysis can be rerun when scoring rules or engine settings change without altering source records.
+
+Before each game, I clear Stockfish's transposition hash so a previous game's positions cannot affect this game's fixed-depth result. I keep the hash during one game because its adjacent positions can reuse work. This reduces dependence on which game the worker analyzed immediately beforehand.
+
+## Default-depth benchmark
+
+On this Windows machine, Stockfish 19 at depth 16 with one thread analyzed five completed public games containing 80, 31, 48, 112, and 41 plies. Analysis averaged **8.794 seconds per game**, ranging from **5.672 to 18.606 seconds**. At that sample mean, 500 games estimate to **4,397 seconds, or about 1.22 hours**. This times parsing and engine analysis, excludes the network fetch and database persistence, and is a small sample, so the estimate is approximate. Depth 16 is practical for a background first pass over 500 games; it remains the default. Repeat runs skip cached completed analyses.
+
+The earlier 100-game depth-2 run was only a throughput/cache smoke test. It does not validate move labels or accuracy, and no accuracy figures from that run should be quoted. Default-depth quality checks are the 18 hand-checked position tests instead.

@@ -41,3 +41,10 @@
 - **Weak:** The 100-game throughput run used depth 2, while the default is depth 16. The phase heuristic and accuracy formula are project-defined starting rules, not calibrated against human labels. The Windows worker needs `STOCKFISH_PATH` set to the installed executable in `.env`; remote GitHub Actions have not run because the branch is not pushed.
 - **Needed from owner:** Set the local Stockfish path before running the worker normally; add a real contact email before the Chess.com live check; push `main`/the feature branch if a remote CI run is wanted.
 - **Git:** M1 was merged into `main` with its individual commits preserved and tagged `v0.1.0`. M2 is on `feature/m2-analysis`.
+
+## 2026-12-01 — M2 default-depth validation and benchmark
+- Added 18 hand-checked positions covering good moves, inaccuracies, mistakes, blunders, and three forced-mate tactics. All 18 passed against Stockfish 19 at the default depth of 16. The tactical comparisons confirmed depth 2 did not see the forced mates in those three positions.
+- Investigated the initial failures: engine hash reuse made position scores depend on earlier test games; a depth-2 expectation for `1.g4` was also wrong because depth 2 already labeled it a mistake. The evaluator now clears the hash per game. No thresholds or default depth needed changing; see `DECISIONS.md`.
+- Benchmarked five completed games at depth 16/one thread: **8.794 s/game mean**, **5.672–18.606 s range**, estimate **4,397 s (~1.22 h) for 500 games**. Depth 16 is practical for a background batch; see `LEARNING.md`.
+- Clarification: the previously recorded 100-game depth-2 run was a throughput/cache smoke test only. It must not be used as analysis-quality evidence, and no accuracy figures from it should be quoted. Its only result was that the batch completed and the second pass reused cached analyses.
+- M2 remains unmerged and untagged until the owner confirms that GitHub CI is green.
