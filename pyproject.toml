@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chess-tracker"
+version = "0.0.1"
+description = "A local-first tool for understanding patterns in my chess games."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "pydantic-settings>=2.7,<3",
+    "python-chess>=1.999,<2",
+    "sqlalchemy>=2.0,<3",
+    "uvicorn[standard]>=0.34,<1",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14,<2",
+    "pip-audit>=2.7,<3",
+    "pre-commit>=4.1,<5",
+    "filelock>=4.2.1,<5",
+    "pytest>=9.0.3,<10",
+    "pytest-cov>=6,<7",
+    "ruff>=0.9,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chess_tracker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --cov=chess_tracker --cov-report=term-missing"
+markers = ["live: calls a public service for a real integration smoke check"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+strict = true
+packages = ["chess_tracker"]
+
+[tool.coverage.run]
+branch = true
+source = ["chess_tracker"]
