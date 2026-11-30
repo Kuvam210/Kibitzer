@@ -1,0 +1,76 @@
+# Project plan
+
+Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocked`.
+
+## M0 — Setup
+- [x] `done` Repository structure and Git workflow — expected directories exist; work is on `feature/m1-import`, with M0/M1 split into Conventional Commits.
+- [x] `done` Reproducible Python environment — fresh setup runs with pinned Python, `pyproject.toml`, and a committed lockfile.
+- [x] `done` Configuration and safe local defaults — `.env.example` documents settings; secrets, databases, caches, game data, and engine binaries are ignored.
+- [x] `done` Quality tooling — pre-commit, Ruff, type checking, tests, coverage reporting, and Linux Make targets work; Windows uv equivalents are documented.
+- [x] `done` CI and contribution workflow — GitHub Actions installs Stockfish and runs lint, types, tests, and dependency audit on pushes and pull requests; PR template and changelog exist.
+- [x] `done` Stockfish setup — local engine is installed or its absence is clearly documented; executable location and choice recorded.
+- [x] `done` Documentation — architecture, decisions, learning notes, human actions, and README workflow are written.
+- [x] `done` M0 gate — locked setup and local checks pass; CI workflow is committed. A GitHub run requires pushing the branch.
+
+## M1 — Import
+- [x] `done` Chess.com importer — serial monthly archive requests, conditional caching, completed-game parsing, and fixture/database checks pass. Live username smoke check awaits a real contact value in `.env`.
+- [x] `done` Lichess importer — recorded fixture tests and live username smoke check; parses PGN and metadata/clocks.
+- [x] `done` Storage, cleaning, and incremental sync — duplicates and unfinished/malformed games are handled; second sync fetches no old games.
+- [x] `done` Rate limits and API terms — identifying User-Agent, backoff, and published-terms behavior for both services are documented in `DECISIONS.md`.
+- [ ] `blocked` M1 gate — fixtures and incremental/idempotent sync pass; Chess.com live check awaits real contact info, and its live run plus the M1 tag remain outstanding.
+
+## M2 — Analysis
+- [ ] `todo` Stockfish move evaluation — fixed depth and best lines for every move, verified on a real game.
+- [ ] `todo` Classification and accuracy — best/good/inaccuracy/mistake/blunder and game accuracy pass hand-checked tests.
+- [ ] `todo` Phases and critical moments — every move receives phase and large swings are identified.
+- [ ] `todo` Jobs and caching — background analysis is repeatable without duplicate work/results.
+- [ ] `todo` M2 gate — 100-game batch completes and hand checks pass; tag milestone.
+
+## M3 — Dashboard
+- [ ] `todo` Analytics API — filtered real-data endpoints for phase, opening, time control, temporal, colour, and rating metrics.
+- [ ] `todo` Frontend charts — plain HTML/JS charts and board component render results with filters.
+- [ ] `todo` M3 gate — all charts checked against real analyzed data; tag milestone.
+
+## M4 — Weakness detection
+- [ ] `todo` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.
+- [ ] `todo` Ranked weakness report — evaluation lost ranking and own-game example positions are returned.
+- [ ] `todo` M4 gate — real analyzed data report inspected; tag milestone.
+
+## M5 — LLM coach
+- [ ] `todo` Grounded provider interface — calls require structured engine data and configurable provider/mock.
+- [ ] `todo` Output guard — unprovided moves trigger one regeneration then template fallback; deliberately bad response is tested and trigger rate logged.
+- [ ] `todo` Summaries and usage controls — whole-game summaries use engine records; API usage is capped/logged.
+- [ ] `todo` M5 gate — grounding tests and real provider check where credentials exist; tag milestone.
+
+## M6 — Extra features
+- [ ] `todo` Opening repertoire — theory departure, line stats, and poor-position reporting from stored analysis.
+- [ ] `todo` Time management — clock usage, time trouble, time losses, phase timing, and fast/slow blunder flags.
+- [ ] `todo` Personalized puzzles — own blunders grouped by weakness and solved/failed tracking.
+- [ ] `todo` Progress and forecast — rating/weakness trends and basic forecast.
+- [ ] `todo` M6 gate — each feature exercised on imported/analyzed games; tag milestone.
+
+## M7 — Analysis board
+- [ ] `todo` Position editor and navigation — setup, FEN/PGN import, controls, variations, undo, and exports work.
+- [ ] `todo` Live analysis and coach — Stockfish candidate lines and grounded explanation work.
+- [ ] `todo` Load analyzed game position — board can open a stored position.
+- [ ] `todo` M7 gate — complete board flow verified; tag milestone.
+
+## M8 — Study library
+- [ ] `todo` Licensed endgame collection — source/license recorded and games ingested without unclear-license data.
+- [ ] `todo` Opening and middlegame collections — filters and engine evaluation shown alongside games.
+- [ ] `todo` Grounded guide and retrieval — questions/explanations cite actual game moves and engine output.
+- [ ] `todo` Personal links — library connects to the user's openings and tagged weaknesses.
+- [ ] `todo` M8 gate — licensed-source provenance and library flows verified; tag milestone.
+
+## M9 — Evaluation and polish
+- [ ] `todo` Label sheet — generate ~100 randomly sampled mistakes with empty human-label field; request user labeling.
+- [ ] `todo` Tagging evaluation — after labels return, calculate per-tag precision/recall and failures.
+- [ ] `todo` Coach evaluation — report guard triggers and factual error rate from sampled explanations.
+- [ ] `todo` README and evaluation report — real measured values/failure cases, all README claims match shipped behavior.
+- [ ] `todo` M9 gate — evaluation is reproducible and documented; tag milestone.
+
+## M10 — Deploy
+- [ ] `todo` Container and environment config — deployable app includes Stockfish and validated environment settings.
+- [ ] `todo` Plain-language deployment guide — steps, hosting choice, and constraints documented without invented credentials.
+- [ ] `todo` Live demo — deploy only if available credentials/hosting permit; otherwise document exact human steps.
+- [ ] `todo` M10 gate — deployed app smoke-tested, or external blocker recorded; final project report added to PROGRESS.md.

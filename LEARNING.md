@@ -1,0 +1,41 @@
+# What I learned while building this
+
+## Project setup
+
+I use `pyproject.toml` to declare runtime and development tools, and `uv.lock` to record exact dependency versions. The Python version file tells local tools and CI to use the same interpreter. I pin Python 3.12 because 3.10 is out of support as of this project start. Companies do this because small version differences can change behavior, and a lockfile makes installs repeatable.
+
+I keep a Makefile as a short front door for Linux jobs such as setup, running the API, testing, and checking types. On Windows I use the direct `uv` commands documented in the README because GNU Make is not installed. Setup first installs the pinned Python if needed, then syncs the lockfile and hook configuration. Companies do this so each platform can run the same checks without forcing an unrelated global tool onto every developer.
+
+I use Ruff for fast Python linting and formatting, mypy for checking type hints, pytest for behavior checks, and pre-commit for checks before a commit is created. CI repeats those checks on pushes and pull requests because local hooks can be skipped and a shared gate keeps broken changes from being merged.
+
+The repository's pre-commit configuration includes the gitleaks secret scanner. In this Codex sandbox, gitleaks once failed because injected `GIT_CONFIG_*` environment variables included an empty value, which made its Git subprocess reject the config. Clearing those variables for the pre-commit command worked around the sandbox issue. This workaround is only for this sandbox; the repository hook remains enabled and ordinary local use should run it normally. Companies keep the scanner in the shared hook config so secrets are checked consistently before commits.
+
+## Application shell
+
+The FastAPI module exposes a health route so a process monitor can tell whether the server is responding. This route says nothing about whether Stockfish is installed or whether analysis data exists; those checks belong to the features that need them.
+
+## Configuration
+
+I keep environment parsing in one settings module. That gives the importer, API, and worker one consistent source for paths and service settings. Defaults make local startup approachable, while constrained fields reject invalid values early. Secrets belong in `.env`, which Git ignores.
+
+## Storage choice
+
+I chose SQLite because it is a file and does not need a separate server for a single-user local tool. SQLAlchemy gives the code a database abstraction and Alembic will own schema changes. SQLite is simple but can become a bottleneck with many simultaneous writers, so I may switch the database URL to PostgreSQL if hosted use requires it.
+
+## PGN parsing
+
+I use `python-chess` to parse each PGN because it understands legal move notation, board state, and per-move comments such as clock annotations. The parser keeps finished legal games and skips abandoned or malformed games. Parsed fields are separate from `raw_pgn`, so I can build later analysis from the source text. The tradeoff is that a game which the parser rejects is not yet part of the clean game table; I log the accepted records and keep the original text of every accepted PGN unchanged.
+
+## Lichess importer
+
+I request the public user games endpoint with a descriptive User-Agent and ask for clocks and opening metadata. Lichess returns newest games first, so I request bounded pages and move the `until` boundary backward to reach older games. Later syncs start at the last successful timestamp. I keep requests serial and wait a full minute after HTTP 429 because that is Lichess's published guidance. Serial calls are slower than parallel downloads, but they reduce the chance of being blocked. Companies do this so integrations follow each service's limits instead of overloading it.
+
+## Chess.com archive importer and CLI
+
+I use the public archive index to find a player's monthly game archives. I make each request serially and use the `ETag` or `Last-Modified` value on the latest month so an unchanged archive returns no game data. On the first import I fetch every listed month; later imports check only the latest known month and any new month. The endpoint contains completed archive games, and the shared PGN parser drops unfinished results. I require a contact-bearing User-Agent from `.env` and reject the sample placeholder before any request. The command-line module connects these importers to the configured database after the Alembic migration is applied. Companies use cache validators and explicit user agents to reduce repeated downloads and identify integrations.
+
+I keep the Windows run path on `uv` rather than installing GNU Make globally. That means a Windows developer can run setup, checks, tests, the server, and the worker with the same tools used in CI, while the Makefile stays a small Linux convenience layer.
+
+## Import migrations and idempotency
+
+I define game and sync-cursor tables in SQLAlchemy and create them only through Alembic migrations. A unique platform/game identifier prevents duplicate rows when a page overlaps with an earlier import. A SQLite trigger rejects edits to stored raw PGN text. The trigger makes the immutability rule visible to the database itself, though it is SQLite-specific and would need a corresponding migration if I move to a different database.
