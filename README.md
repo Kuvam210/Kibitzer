@@ -1,0 +1,220 @@
+# Chess Tracker (working title)
+
+A tool that pulls your games from Chess.com and Lichess, analyzes every move with Stockfish, and tells you where you actually lose points, in plain English and with real numbers.
+
+I'm building this because I play chess and want a clearer answer to *what should I fix?* Chess.com and Lichess already show your blunders per game, and tools like Aimchess and Lichess Insights cover parts of this. What I want is one place that combines both platforms, finds the patterns across hundreds of games, explains them in plain language, and turns them into training. This project tries to answer one question: **what is the most useful thing I can work on to get better?**
+
+> **Status:** in development. This document describes what I'm building and why. Features are marked as planned until they ship.
+
+---
+
+## The idea in short
+
+1. Enter your Chess.com and/or Lichess username.
+2. The app imports your games automatically.
+3. Stockfish evaluates every move and flags blunders, mistakes, and inaccuracies.
+4. A dashboard shows where and when you play well or badly.
+5. A weakness detector finds recurring mistake patterns.
+6. An LLM coach explains positions in plain language, using the engine's output as its source of truth.
+7. Training puzzles are generated from your own mistakes.
+8. An analysis board lets you set up any position and analyze it with the engine and the coach.
+9. A study library of top-player games, split into openings, middlegame, and endgame, comes with an AI guide and is linked to your weak spots.
+
+---
+
+## Design principle: the engine is the source of truth
+
+LLMs are bad at chess. They invent moves and give confident but wrong explanations. So in this project:
+
+- **Stockfish** decides what is good or bad (evaluation, best line, eval swing).
+- **The LLM only explains** that output. It receives the engine data as context (position, eval before and after, best move, the tactic or motif involved) and turns it into readable feedback.
+- The LLM never judges a move on its own.
+
+This keeps the explanations grounded and cuts down hallucination. I also plan to measure how well it works (see [Evaluation](#evaluation)).
+
+---
+
+## Features
+
+### 1. Game import
+- Import games by username from **Chess.com** and **Lichess** using their public APIs (no login or password needed)
+- Support for both platforms in one account view
+- Incremental sync, so only new games are fetched after the first import
+- Handles all time controls (bullet, blitz, rapid, classical)
+- Stores games in PGN format plus parsed metadata (result, colour, opening, ratings, time control, date, clocks)
+- Cleaning step for duplicates, abandoned games, and malformed PGNs
+
+### 2. Move analysis (Stockfish)
+- Every move in every game is evaluated with Stockfish
+- Each move is classified as best, good, inaccuracy, mistake, or blunder, based on centipawn loss
+- Per-game accuracy score
+- Game phase tagging (opening, middlegame, endgame) for every move
+- Critical moments highlighted: where the game's evaluation swung the most
+
+### 3. Analytics dashboard
+A combined view of performance across both platforms:
+- **Accuracy by phase:** opening vs middlegame vs endgame
+- **Accuracy by opening:** which openings you play well and badly
+- **Results by time control**
+- **Performance by time of day and day of week**
+- **Rating trend** over time, per platform and per time control
+- **Colour split:** White vs Black results and accuracy
+- Filters for date range, platform, time control, and colour
+
+### 4. Weakness detection
+- Each mistake is tagged with a pattern, for example: missed fork, hanging piece, missed mate, missed tactic, endgame conversion failure, king safety lapse, bad trade
+- Recurring patterns are ranked by how many points they cost you
+- Output looks like: *"Your top 3 recurring weaknesses are X, Y, Z, and they account for N% of your lost evaluation."*
+- Shows example positions from your own games for each pattern
+
+### 5. LLM coach
+- Click any position or mistake and get a plain-English explanation
+- Explains why your move was weak, what the engine prefers, and why
+- Explains why the other candidate moves don't work as well
+- Every explanation is built from Stockfish data (eval swing, best line, detected motif), not guessed
+- Whole-game summary: key turning points and what went wrong
+
+### 6. Opening repertoire report
+- Shows where you leave known theory in each opening
+- Win rate and accuracy per opening and per line
+- Flags openings where you consistently get bad positions
+- Most-played lines vs best-performing lines
+
+### 7. Time-management analysis
+- Clock usage per move compared with mistakes made
+- Detects time trouble: how often you blunder with low clock
+- Games lost on time vs lost on the board
+- Average time spent in the opening vs middlegame vs endgame
+- Flags positions where you spent a long time and still blundered, and moves you played too fast
+
+### 8. Personalized training puzzles
+- Puzzles are generated from **your own blunders**, with the position set up just before you went wrong
+- You find the move you missed
+- Puzzles are grouped by weakness pattern so you can drill your worst areas
+- Tracks which puzzles you've solved and failed
+
+### 9. Progress tracking
+- Rating progress over time
+- Weakness trends: whether your most common mistake types go down over time
+- Basic rating forecast based on recent trend
+- Before-and-after comparison once you've trained on a weakness
+
+### 10. Analysis board
+- An empty board where you can set up any position yourself: drag pieces, load a FEN, or paste a PGN
+- Set side to move and castling rights
+- Live Stockfish evaluation and top candidate lines for whatever is on the board
+- Plain-English explanation of the position from the LLM coach, grounded in the engine output
+- Step through variations and undo moves
+- Export positions as FEN or PGN
+- Load a position straight from one of your own analyzed games
+
+### 11. Study library (openings, middlegame, endgame)
+- A library of games played by top players (super GMs), organized into three sections: **openings**, **middlegame**, and **endgame**
+- Hundreds of games per section, from openly licensed sources
+- Filter by opening, player, result, or theme
+- Step through each game with the engine evaluation shown alongside
+- **AI guide:** explains the key moments of a game the way an annotated chess book would, using the engine data and the actual moves as its source. You can also ask questions about a game
+- **Linked to your games:** if you play an opening a lot, it shows how strong players handle it
+- **Linked to your weaknesses:** the weakness report recommends games that fit your problem areas (for example, rook endgame games if you keep failing to convert endgames)
+
+---
+
+## Evaluation
+
+I want to be able to say how well this works, not just that it runs.
+
+- **Mistake tagging accuracy:** compare automatic pattern tags against a manually labeled sample (target: ~100 mistakes labeled by hand) and report precision and recall
+- **Explanation quality:** manually check a sample of LLM explanations for factual errors against the engine output, and report the error rate
+- **Pipeline checks:** import counts and duplicate handling verified against the source platforms
+- Results and known failure cases will be written up here once measured
+
+---
+
+## Planned tech stack
+
+*Subject to change as I build.*
+
+| Layer | Plan |
+|---|---|
+| Language | Python |
+| Chess logic | python-chess |
+| Engine | Stockfish |
+| Data sources | Chess.com public API, Lichess public API |
+| Storage | MongoDB or PostgreSQL (to be decided) |
+| Analysis / ML | pandas, scikit-learn (pattern tagging and clustering) |
+| LLM layer | LLM API, prompted with structured engine output |
+| Retrieval (study library) | Embeddings + vector store (FAISS or Pinecone) for asking questions about games |
+| Game data (study library) | Openly licensed PGN sources, e.g. the Lichess open database |
+| Backend | FastAPI |
+| Frontend | HTML/JavaScript with a chart library and a chessboard component |
+
+---
+
+## Architecture (planned)
+
+```
+Chess.com API ─┐
+               ├─> Import + clean ─> Game storage ─> Stockfish analysis
+Lichess API  ──┘                                            │
+                                                            v
+                         Move classification + phase + pattern tagging
+                                                            │
+                          ┌─────────────────┬───────────────┴──────────┐
+                          v                 v                          v
+                     Dashboard        Weakness report           LLM coach
+                                                                 (explains engine output)
+                                                                       │
+                                                                       v
+                                                        Personalized puzzles
+```
+
+---
+
+## What I'm intentionally not building
+
+- **No custom chess engine.** Stockfish already does that job better than I could.
+- **No LLM judging moves on its own.** All move quality comes from the engine.
+
+---
+
+## Known limitations and open questions
+
+- **Compute cost:** running Stockfish on thousands of games is slow. I'll need a fixed analysis depth, a background job queue, and caching so games are only analyzed once.
+- **API limits:** both platforms rate-limit requests, so imports need throttling and retries.
+- **Pattern tagging is hard:** tagging a mistake as a "missed fork" or "hanging piece" will start rule-based and won't be perfect. The evaluation section above is how I'll measure it.
+- **Engine eval isn't the whole story:** a move can be objectively best but unplayable at your level. I'll only treat eval swing as the signal for now.
+- **Data privacy:** only public game data is used, and nothing is shared between users.
+- **Study library sourcing:** the game collection has to come from openly licensed sources, and sorting hundreds of games into openings, middlegame, and endgame themes takes real curation work. Many databases of top-player games have restrictive licenses, so I'll check each source before using it.
+- **Library explanations:** the AI guide only explains from engine output and the game's own moves. It won't invent annotations or claim a GM's intent.
+
+---
+
+## Roadmap
+
+1. Game import and storage for both platforms
+2. Stockfish analysis and move classification
+3. Dashboard
+4. Weakness detection
+5. LLM coach
+6. Opening, time-management, puzzle, and progress features
+7. Analysis board
+8. Study library and AI guide
+9. Evaluation write-up and deployment
+
+---
+
+## Feedback
+
+I'd like to hear from you if you play chess, work with data, or build with LLMs. Things I'm most curious about:
+
+- Which analytics would you actually look at?
+- What mistake patterns should be tagged that I haven't listed?
+- Does the LLM coach explain things the way you'd want?
+
+---
+
+## Author
+
+Kuvam
+GitHub: [github.com/Kuvam210](https://github.com/Kuvam210)
+LinkedIn: [linkedin.com/in/kuvam-sharma-65aa86338](https://linkedin.com/in/kuvam-sharma-65aa86338)
