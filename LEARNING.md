@@ -8,6 +8,8 @@ I keep a Makefile as a short front door for Linux jobs such as setup, running th
 
 I use Ruff for fast Python linting and formatting, mypy for checking type hints, pytest for behavior checks, and pre-commit for checks before a commit is created. CI repeats those checks on pushes and pull requests because local hooks can be skipped and a shared gate keeps broken changes from being merged.
 
+The repository's pre-commit configuration includes the gitleaks secret scanner. In this Codex sandbox, gitleaks once failed because injected `GIT_CONFIG_*` environment variables included an empty value, which made its Git subprocess reject the config. Clearing those variables for the pre-commit command worked around the sandbox issue. This workaround is only for this sandbox; the repository hook remains enabled and ordinary local use should run it normally. Companies keep the scanner in the shared hook config so secrets are checked consistently before commits.
+
 ## Application shell
 
 The FastAPI module exposes a health route so a process monitor can tell whether the server is responding. This route says nothing about whether Stockfish is installed or whether analysis data exists; those checks belong to the features that need them.
