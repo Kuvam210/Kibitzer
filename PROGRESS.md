@@ -1,0 +1,35 @@
+# Progress log
+
+## 2026-12-01 — M0 acceptance checks defined
+- Created a milestone checklist from the README roadmap in `PLAN.md`.
+- Acceptance check: each item states a measurable test, command, or result.
+- Result: checklist created before feature implementation.
+
+## 2026-12-01 — M0 test-first check
+- Added a failing health endpoint test before creating the application module.
+- Ran `uv run ... pytest tests/test_health.py -q`.
+- Result: collection failed because the `chess_tracker` package did not exist yet, as expected for the test-first step.
+
+## 2026-12-01 — M0 scaffold and quality checks
+- Added a Python 3.10 package, `uv.lock`, configuration, SQLite/Alembic dependencies, Make targets, pre-commit configuration, CI, and project documentation. The FastAPI health route now passes the test written first.
+- Ran locked setup and `pytest`: 1 passed. Ruff lint and format checks passed after formatting the test; mypy passed.
+- `pip-audit` could not reach PyPI in the sandbox. The local Windows shell has no GNU Make, so I could not run the exact `make check` acceptance command here. CI runs the commands on Linux but has not yet run because the branch is not pushed.
+- Installed Stockfish 19.0 with winget. Executable: `C:\Users\LOQ\AppData\Local\Microsoft\WinGet\Packages\Stockfish.Stockfish_Microsoft.Winget.Source_8wekyb3d8bbwe\stockfish\stockfish-windows-x86-64-universal.exe`.
+- Reviewed the current Chess.com and Lichess API terms. Chess.com guidance and its User Agreement leave permission for this automated study workflow unclear, so I recorded the question and paused that importer; Lichess documents sequential calls and a one-minute wait after 429.
+- `pip-audit` found known issues in the initially resolved `filelock` and pytest versions. I checked the Python support schedule and moved the pin to 3.12, then changed the dev dependency constraints to allow fixed versions instead of suppressing advisories.
+- Checkpoint: the installable API shell and static checks work. CI, the live health request, pre-commit installation, vulnerability audit, and `make check` remain unverified. No game import or analysis exists yet.
+
+## 2026-12-01 — M1 PGN cleaning and Lichess import
+- Added a PGN parser that retains finished legal games, parses ratings/time controls/opening/clocks, and rejects abandoned or malformed games. Added SQLite game/cursor tables and an Alembic migration with duplicate protection and an immutable-PGN trigger.
+- Added a serial Lichess public API importer with User-Agent, bounded reverse-chronological paging, since/until cursors, retry/backoff on transport/5xx failures, and the documented 60-second pause after 429. Sync only advances its cursor after a successful fetch.
+- Test-first: `tests/test_pgn.py` failed on missing package; after implementation, parser, mocked import, retry, pagination, database idempotency, raw immutability, and migration up/down tests pass.
+- Verification: 11 unit/integration tests passed on Python 3.12; the opt-in live test imported one real `DrNykterstein` Lichess game into a temporary migrated database, and its second sync fetched/inserted zero games. `mypy` passed. `pip-audit --skip-editable` reported no known vulnerabilities after dependency updates.
+- The Chess.com importer remains blocked pending written permission. The live request test uses a public Lichess account only and does not save that player's PGN into the repository.
+- Checkpoint: Lichess imports, cleans, stores metadata/clocks, and incremental sync work on the live path. Chess.com access is unresolved. The exact Makefile command, Git hooks, CI run, and Git commits still need workspace/GitHub access.
+
+## 2026-12-01 — M0/M1 checkpoint before M2
+- **Works:** M0 setup, health endpoint, quality workflow, and Windows `uv` equivalents are in place. M1 stores immutable PGN and parsed metadata, imports completed games through serial Lichess and Chess.com archive requests, and performs incremental/idempotent sync. The Chess.com decision in `DECISIONS.md` is based on Chess.com's published PubAPI guidance and User Agreement, not owner authorization.
+- **Verified:** Python 3.12 locked setup; full suite previously reported 16 passed and 2 opt-in live checks skipped; Ruff lint/format and mypy pass; pip-audit reported no known vulnerabilities; the full pre-commit suite passed. Lichess live sync previously imported one real public game and then fetched/inserted none. Chess.com fixture/database tests cover finished-game filtering, serial requests, validators, and repeat sync.
+- **Weak:** The GitHub workflow has not run remotely because the feature branch is not pushed. The Chess.com live smoke test is intentionally pending a real contact-bearing User-Agent. Existing health endpoint is the only HTTP route; move analysis and dashboard are not built.
+- **Needed from owner:** Put a real contact email in local `.env` before the Chess.com live check; push the branch or provide repository access if a remote CI result is required.
+- **Git:** Work is on `feature/m1-import`, not `main`. M0 and M1 are split into the setup/CI, storage, Lichess, Chess.com, and documentation commits shown in the Git history.

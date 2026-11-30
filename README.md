@@ -1,10 +1,56 @@
 # Chess Tracker (working title)
 
+[![CI](https://github.com/Kuvam210/Kibitzer/actions/workflows/ci.yml/badge.svg)](https://github.com/Kuvam210/Kibitzer/actions/workflows/ci.yml)
+
 A tool that pulls your games from Chess.com and Lichess, analyzes every move with Stockfish, and tells you where you actually lose points, in plain English and with real numbers.
 
 I'm building this because I play chess and want a clearer answer to *what should I fix?* Chess.com and Lichess already show your blunders per game, and tools like Aimchess and Lichess Insights cover parts of this. What I want is one place that combines both platforms, finds the patterns across hundreds of games, explains them in plain language, and turns them into training. This project tries to answer one question: **what is the most useful thing I can work on to get better?**
 
-> **Status:** in development. This document describes what I'm building and why. Features are marked as planned until they ship.
+> **Status:** setup, SQLite storage, and public archive importers are implemented. The Chess.com live check is waiting for a real contact value in `.env`; analysis, dashboard, coaching, and training features remain planned.
+
+This is an independent project and is not affiliated with Chess.com or Lichess.
+
+## Run locally
+
+I use Python 3.12 and [uv](https://docs.astral.sh/uv/) to install the pinned dependencies. The Makefile gives Linux users short commands. On Windows I run the same jobs directly with `uv`:
+
+```sh
+uv python install 3.12
+uv sync --locked --all-groups
+uv run pre-commit install
+```
+
+In PowerShell I create `.env` with `Copy-Item .env.example .env`, then set `STOCKFISH_PATH` and `IMPORT_USER_AGENT` there.
+
+I install Stockfish separately and set `STOCKFISH_PATH` in `.env` to its executable. For example, on Windows I use the path printed by `Get-Command stockfish` or the location where my package manager installed it. The executable is not committed to this repository.
+
+| Linux Make target | Windows command |
+|---|---|
+| `make setup` | `uv python install 3.12`, `uv sync --locked --all-groups`, then `uv run pre-commit install` |
+| `make check` | Run `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run pytest`, and `uv run pip-audit --skip-editable` in that order. Stop if a command fails. |
+| `make test` | `uv run pytest` |
+| `make run` | `uv run uvicorn chess_tracker.app:app --reload --app-dir src` |
+| `make worker` | `uv run python -m chess_tracker.worker` |
+
+The worker command currently exits with a clear message because analysis jobs are planned for M2.
+
+After setup, I start the API with `make run` on Linux or the `uv run uvicorn ...` command in the table on Windows. Then I can check `http://127.0.0.1:8000/health`. The endpoint only confirms that the API process is responding; it does not mean analysis features are ready.
+
+Common Linux jobs are `make setup`, `make run`, `make worker`, `make test`, `make lint`, and `make check`. On Windows, the table above gives their equivalents.
+
+### Import games
+
+After setup, I apply the database migration and import a public username:
+
+```sh
+uv run alembic upgrade head
+uv run python -m chess_tracker.import_cli --platform lichess --username YOUR_USERNAME
+uv run python -m chess_tracker.import_cli --platform chesscom --username YOUR_USERNAME
+```
+
+For a Chess.com import, I first replace the placeholder `IMPORT_USER_AGENT` in `.env` with a real contact email. The importer reads that value, requests monthly archives serially, uses conditional requests for incremental sync, and ignores unfinished games. It never requests a live game.
+
+I keep raw imported PGNs immutable and will store derived evaluations separately. Once those modules are implemented, I will document the rebuild command here. Importing through the CLI stores games in the database configured by `DATABASE_URL`.
 
 ---
 
