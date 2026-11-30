@@ -6,7 +6,7 @@ A tool that pulls your games from Chess.com and Lichess, analyzes every move wit
 
 I'm building this because I play chess and want a clearer answer to *what should I fix?* Chess.com and Lichess already show your blunders per game, and tools like Aimchess and Lichess Insights cover parts of this. What I want is one place that combines both platforms, finds the patterns across hundreds of games, explains them in plain language, and turns them into training. This project tries to answer one question: **what is the most useful thing I can work on to get better?**
 
-> **Status:** setup, SQLite storage, and public archive importers are implemented. The Chess.com live check is waiting for a real contact value in `.env`; analysis, dashboard, coaching, and training features remain planned.
+> **Status:** setup, SQLite storage, public archive importers, and fixed-depth Stockfish analysis are implemented. The Chess.com live check is waiting for a real contact value in `.env`; dashboard, coaching, and training features remain planned.
 
 This is an independent project and is not affiliated with Chess.com or Lichess.
 
@@ -32,7 +32,7 @@ I install Stockfish separately and set `STOCKFISH_PATH` in `.env` to its executa
 | `make run` | `uv run uvicorn chess_tracker.app:app --reload --app-dir src` |
 | `make worker` | `uv run python -m chess_tracker.worker` |
 
-The worker command currently exits with a clear message because analysis jobs are planned for M2.
+The worker analyzes imported games that do not yet have a completed result for the configured Stockfish engine and depth. It processes games serially and skips cached results.
 
 After setup, I start the API with `make run` on Linux or the `uv run uvicorn ...` command in the table on Windows. Then I can check `http://127.0.0.1:8000/health`. The endpoint only confirms that the API process is responding; it does not mean analysis features are ready.
 
@@ -50,7 +50,7 @@ uv run python -m chess_tracker.import_cli --platform chesscom --username YOUR_US
 
 For a Chess.com import, I first replace the placeholder `IMPORT_USER_AGENT` in `.env` with a real contact email. The importer reads that value, requests monthly archives serially, uses conditional requests for incremental sync, and ignores unfinished games. It never requests a live game.
 
-I keep raw imported PGNs immutable and will store derived evaluations separately. Once those modules are implemented, I will document the rebuild command here. Importing through the CLI stores games in the database configured by `DATABASE_URL`.
+I keep raw imported PGNs immutable and store derived evaluations separately. After imports, I run `uv run python -m chess_tracker.worker`; the worker stores each move's fixed-depth evaluation, best line, centipawn loss, classification, phase, critical-moment flag, and per-side game accuracy. `ANALYSIS_DEPTH` defaults to 16 and `STOCKFISH_PATH` selects the engine executable. Re-running the worker skips a game already analyzed with the same engine name and depth. Importing through the CLI stores games in the database configured by `DATABASE_URL`.
 
 ---
 
@@ -91,11 +91,12 @@ This keeps the explanations grounded and cuts down hallucination. I also plan to
 - Cleaning step for duplicates, abandoned games, and malformed PGNs
 
 ### 2. Move analysis (Stockfish)
-- Every move in every game is evaluated with Stockfish
-- Each move is classified as best, good, inaccuracy, mistake, or blunder, based on centipawn loss
-- Per-game accuracy score
-- Game phase tagging (opening, middlegame, endgame) for every move
-- Critical moments highlighted: where the game's evaluation swung the most
+- The worker evaluates every move at the fixed `ANALYSIS_DEPTH` (default 16) with Stockfish
+- Each move stores its best move/line, before/after evaluation, and centipawn loss
+- Moves are classified as best (≤10 cp lost), good (≤50), inaccuracy (≤100), mistake (≤200), or blunder (>200)
+- Each side gets an accuracy summary from its average move quality
+- Every move is tagged opening, middlegame, or endgame; losses of at least 100 cp are marked critical
+- Completed results are cached by game, engine name, and depth; rerunning the worker skips them
 
 ### 3. Analytics dashboard
 A combined view of performance across both platforms:

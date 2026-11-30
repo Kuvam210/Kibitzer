@@ -39,3 +39,9 @@ I keep the Windows run path on `uv` rather than installing GNU Make globally. Th
 ## Import migrations and idempotency
 
 I define game and sync-cursor tables in SQLAlchemy and create them only through Alembic migrations. A unique platform/game identifier prevents duplicate rows when a page overlaps with an earlier import. A SQLite trigger rejects edits to stored raw PGN text. The trigger makes the immutability rule visible to the database itself, though it is SQLite-specific and would need a corresponding migration if I move to a different database.
+
+## Stockfish analysis and caching
+
+The analysis module scores the position before and after each move at the configured fixed depth. Scores are recorded from the mover's perspective, and the engine's principal variation is saved as UCI moves so the evidence can be replayed from the saved FEN. Deterministic centipawn-loss thresholds produce move labels. The per-side accuracy score is the mean of `200 / (1 + exp(0.00368208 * loss_cp))` for that side's moves. This is a project-defined comparison score, not an external rating. The opening lasts through ply 20 unless remaining non-pawn material is at most 14 points, which marks the endgame; other later positions are middlegame. A loss of at least 100 cp is marked critical.
+
+The worker processes games one at a time with one Stockfish process. A unique `(game, engine name, depth)` key caches completed analysis; a different depth or engine identity creates a separate result. Companies keep raw inputs and derived results in separate tables so analysis can be rerun when scoring rules or engine settings change without altering source records.

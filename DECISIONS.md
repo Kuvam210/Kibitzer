@@ -88,3 +88,11 @@
 - **Consequences:** A large import can take longer, but it follows the published API guidance and is less likely to burden the service.
 - **Sources checked:** [Lichess API tips](https://lichess.org/page/api-tips), [Lichess Terms of Service](https://lichess.org/terms-of-service).
 - The importer uses the documented reverse chronological order, `since`/`until` millisecond cursors, a page limit of 300, and clock/opening fields from the [Lichess user games endpoint](https://github.com/lichess-org/api/blob/master/doc/specs/tags/games/api-games-user-username.yaml).
+
+## 2026-12-01 — Use fixed-depth Stockfish analysis with cached per-move evidence
+
+- **Context:** M2 needs reproducible move judgments, stored evidence, and a worker that can be safely rerun.
+- **Options:** Let an LLM judge moves; evaluate positions at variable time limits; use a fixed depth and preserve engine output.
+- **Choice:** Stockfish is the only move judge. Analyze at `ANALYSIS_DEPTH` (default 16), with one engine thread and serial jobs. For each ply, save the pre-move score and best line, the post-move score, and centipawn loss from the mover's perspective. Label loss `best` (≤10 cp), `good` (≤50), `inaccuracy` (≤100), `mistake` (≤200), or `blunder` (>200). Mark a move critical at ≥100 cp loss. Phase is endgame at ≤14 points of remaining non-pawn material, opening through ply 20 otherwise, and middlegame after that. Side accuracy is the mean of `200 / (1 + exp(0.00368208 × loss_cp))` across that side's moves.
+- **Caching:** Key each completed analysis by game, Stockfish-reported engine name, and depth. Store source PGN separately and never modify it as analysis evolves.
+- **Consequences:** Repeated worker runs reuse completed records; changing engine name or depth triggers a distinct analysis. The accuracy number is a project-defined summary and not an official platform rating. The material phase heuristic and thresholds are simple starting rules that need hand-checking on a 100-game batch.

@@ -33,3 +33,11 @@
 - **Weak:** The GitHub workflow has not run remotely because the feature branch is not pushed. The Chess.com live smoke test is intentionally pending a real contact-bearing User-Agent. Existing health endpoint is the only HTTP route; move analysis and dashboard are not built.
 - **Needed from owner:** Put a real contact email in local `.env` before the Chess.com live check; push the branch or provide repository access if a remote CI result is required.
 - **Git:** Work is on `feature/m1-import`, not `main`. M0 and M1 are split into the setup/CI, storage, Lichess, Chess.com, and documentation commits shown in the Git history.
+
+## 2026-12-01 — M2 Stockfish analysis
+- Added the `game_analyses` and `move_analyses` tables and migration. The worker now evaluates moves serially at fixed depth, saving before/after scores, best line, centipawn loss, label, phase, critical flag, and per-side accuracy. Completed results are cached by game, Stockfish name, and depth.
+- Hand-checked thresholds, accuracy curve, endgame phase, critical blunder, persistence, and cache reuse in unit tests. `ruff check`, format check, and `mypy` pass; the full suite reports 23 passed and 3 opt-in live checks skipped.
+- Real verification: Stockfish 19 analyzed one completed public game at depth 8. The opt-in 100-game live batch fetched public games serially, analyzed all 100 at depth 2 in a temporary database (400 move records), and the second run processed zero games. No game data was added to the repository.
+- **Weak:** The 100-game throughput run used depth 2, while the default is depth 16. The phase heuristic and accuracy formula are project-defined starting rules, not calibrated against human labels. The Windows worker needs `STOCKFISH_PATH` set to the installed executable in `.env`; remote GitHub Actions have not run because the branch is not pushed.
+- **Needed from owner:** Set the local Stockfish path before running the worker normally; add a real contact email before the Chess.com live check; push `main`/the feature branch if a remote CI run is wanted.
+- **Git:** M1 was merged into `main` with its individual commits preserved and tagged `v0.1.0`. M2 is on `feature/m2-analysis`.
