@@ -48,3 +48,4 @@
 - Benchmarked five completed games at depth 16/one thread: **8.794 s/game mean**, **5.672–18.606 s range**, estimate **4,397 s (~1.22 h) for 500 games**. Depth 16 is practical for a background batch; see `LEARNING.md`.
 - Clarification: the previously recorded 100-game depth-2 run was a throughput/cache smoke test only. It must not be used as analysis-quality evidence, and no accuracy figures from it should be quoted. Its only result was that the batch completed and the second pass reused cached analyses.
 - M2 remains unmerged and untagged until the owner confirms that GitHub CI is green.
+- **Remote CI correction:** the feature branch had previously been pushed, but the three latest default-depth verification commits are local and ahead of `origin/feature/m2-analysis`. Current GitHub CI status has not been confirmed. No M2 merge or tag was made.
