@@ -81,6 +81,7 @@ def test_live_stockfish_evaluates_one_completed_public_game() -> None:
     os.getenv("CHESS_TRACKER_LIVE_TESTS") != "1", reason="set CHESS_TRACKER_LIVE_TESTS=1"
 )
 def test_live_stockfish_batch_analyzes_100_games_once(tmp_path: Path) -> None:
+    """Depth-2 throughput/cache smoke test only; do not quote its accuracy values."""
     settings = get_settings()
     importer = LichessImporter(
         settings.import_user_agent,
