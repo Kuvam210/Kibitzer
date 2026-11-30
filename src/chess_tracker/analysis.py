@@ -92,6 +92,8 @@ def evaluate_game(raw_pgn: str, engine: chess.engine.SimpleEngine, depth: int) -
     """Evaluate each move at one fixed depth, reusing each position's score/PV."""
     if depth < 1:
         raise ValueError("analysis depth must be positive")
+    if "Clear Hash" in engine.options:
+        engine.configure({"Clear Hash": None})
     game = chess.pgn.read_game(io.StringIO(raw_pgn))
     if game is None or game.errors:
         raise ValueError("stored PGN is malformed")

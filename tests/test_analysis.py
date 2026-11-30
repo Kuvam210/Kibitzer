@@ -37,6 +37,7 @@ class FakeEngine:
     """Return controlled white-perspective scores and legal PV moves."""
 
     id = {"name": "Fake Stockfish"}
+    options: dict[str, object] = {}
 
     def __init__(self, scores: list[int]) -> None:
         self._scores = iter(scores)
