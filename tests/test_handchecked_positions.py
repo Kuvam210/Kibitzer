@@ -85,20 +85,18 @@ HAND_CHECKS = (
         tactical=True,
     ),
     HandCheck(
-        "escape instead of capturing checking queen with king on h8",
-        (),
-        "e1d1",
+        "fool's mate after f4 allows mate in one",
+        ("f2f4", "e7e5"),
+        "g2g4",
         "blunder",
         tactical=True,
-        fen="7k/8/8/8/8/8/5q2/4K3 w - - 0 1",
     ),
     HandCheck(
-        "escape instead of capturing checking queen with king on a8",
-        (),
-        "e1d1",
+        "fool's mate after f3 e6 allows mate in one",
+        ("f2f3", "e7e6"),
+        "g2g4",
         "blunder",
         tactical=True,
-        fen="k7/8/8/8/8/8/5q2/4K3 w - - 0 1",
     ),
 )
 
@@ -131,5 +129,9 @@ def test_handchecked_position_classification_at_default_depth(
         if case.name == "start f3":
             assert shallow.classification == "inaccuracy"
             assert actual.classification == "mistake"
-        elif case.name == "fool's mate blunder allows mate in one":
+        elif case.name in {
+            "fool's mate blunder allows mate in one",
+            "fool's mate after f4 allows mate in one",
+            "scholar's mate blunder allows mate in one",
+        }:
             assert abs(actual.eval_after_cp) >= 90_000
