@@ -49,3 +49,8 @@
 - Clarification: the previously recorded 100-game depth-2 run was a throughput/cache smoke test only. It must not be used as analysis-quality evidence, and no accuracy figures from it should be quoted. Its only result was that the batch completed and the second pass reused cached analyses.
 - M2 remains unmerged and untagged until the owner confirms that GitHub CI is green.
 - **Remote CI correction:** the feature branch had previously been pushed, but the three latest default-depth verification commits are local and ahead of `origin/feature/m2-analysis`. Current GitHub CI status has not been confirmed. No M2 merge or tag was made.
+
+## 2026-12-03 — M2 release confirmed and hand-check review
+- `main` was clean and up to date after `git switch main` and `git pull`; merge commit `2cd8086` includes the M2 commits, and tag `v0.2.0` exists. The v0.2.0 changelog entry had been missing and is being added on `feature/m3-dashboard`.
+- Compared `tests/test_handchecked_positions.py` from the original M2 hand-check commit `d1d9895` through v0.2.0. Classification thresholds and expected labels did not change. The positions at the `best/good` boundary and just below the `mistake/blunder` boundary were replaced, along with three brittle long-mate positions. I found that two long-mate score assertions had been removed; I am restoring equivalent depth-16 mate assertions using mates Stockfish 19 finds in one move.
+- Local Stockfish 19 passed 18/18 hand-checked positions after the replacements. The branch review also adds release metadata and proceeds with the M3 test-first work.

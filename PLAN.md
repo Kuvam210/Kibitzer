@@ -23,13 +23,14 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` Stockfish move evaluation — every ply stores fixed-depth before/after scores, best move/PV, and mover-relative centipawn loss; verified on a real completed game.
 - [x] `done` Classification and accuracy — documented deterministic thresholds and per-side accuracy formula pass hand-checked examples.
 - [x] `done` Phases and critical moments — each ply has a phase, and moves losing at least 100 cp are marked critical.
-- [x] `done` Jobs and caching — worker processes games serially; completed analysis is unique by game, engine name, and depth.
-- [x] `done` M2 gate — 100 completed public games analyzed in a temporary database, hand checks passed, and a second pass reused all cached results. Release tagging follows merge.
+- [x] `done` Jobs and caching — worker processes games serially; completed analysis is unique by game, engine name, engine version, and depth.
+- [x] `done` M2 gate — 100 completed public games analyzed in a temporary database, hand checks passed at default depth, and a second pass reused cached results. M2 merged through PR #1 and tagged `v0.2.0`.
 
 ## M3 — Dashboard
-- [ ] `todo` Analytics API — filtered real-data endpoints for phase, opening, time control, temporal, colour, and rating metrics.
-- [ ] `todo` Frontend charts — plain HTML/JS charts and board component render results with filters.
-- [ ] `todo` M3 gate — all charts checked against real analyzed data; tag milestone.
+- [ ] `doing` Aggregation tests — hand-computable seeded cases cover metrics, filters, engine/depth selection, timezone/day boundaries, sparse and empty data.
+- [ ] `todo` Analytics API and migration — UTC game timestamp and indexed filter columns feed documented real-data aggregates.
+- [ ] `todo` Dashboard UI — plain responsive HTML/JS uses local pinned Chart.js and labels sample sizes and empty states.
+- [ ] `todo` M3 gate — API and charts checked against seeded data plus a real database; push branch and wait for owner-confirmed green CI; tag milestone only after merge.
 
 ## M4 — Weakness detection
 - [ ] `todo` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.
