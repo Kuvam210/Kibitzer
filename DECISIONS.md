@@ -29,12 +29,14 @@
 - **Choice:** Stockfish produces all evaluations and classifications; an LLM may only explain structured engine output.
 - **Consequences:** If engine data is missing, the app cannot claim that a move was good or bad.
 
-## 2026-12-01 — Install Stockfish as a system tool
+## 2026-12-03 — Pin official Stockfish 19 for local and CI analysis
 
 - **Context:** The engine is a native executable and must be present on the machine that performs analysis.
 - **Options:** Commit the binary, install it as a Python package, or install the official engine separately.
-- **Choice:** Install Stockfish 19 through winget on Windows; CI uses Ubuntu's `stockfish` package. Keep the executable out of Git and point `STOCKFISH_PATH` at it.
-- **Consequences:** A fresh machine must install the engine once. This machine's executable is `C:\Users\LOQ\AppData\Local\Microsoft\WinGet\Packages\Stockfish.Stockfish_Microsoft.Winget.Source_8wekyb3d8bbwe\stockfish\stockfish-windows-x86-64-universal.exe`. The app can use a different path through `.env`.
+- **Choice:** Use the official `sf_19` release locally and in CI; CI downloads the Linux universal archive and verifies SHA-256 `9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f`. The matching Windows universal ZIP has SHA-256 `3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7`. Keep the executable out of Git and point `STOCKFISH_PATH` at it.
+- **Reference:** [Official Stockfish 19 release](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19).
+- **Bumping the pin:** Select an official release, update the CI download tag and SHA-256, update the Windows release/checksum here and in README, then run the full hand-checked suite and record any changed evaluations before committing.
+- **Consequences:** The local executable reports UCI `Stockfish 19`; the old apt-based CI job did not log its UCI ID and its logs were inaccessible, so its exact binary version cannot be recovered. CI and the local test output now expose the UCI ID; both are pinned to version 19 going forward.
 
 ## 2026-12-01 — Hold Chess.com automated imports pending permission (superseded)
 
@@ -88,3 +90,14 @@
 - **Consequences:** A large import can take longer, but it follows the published API guidance and is less likely to burden the service.
 - **Sources checked:** [Lichess API tips](https://lichess.org/page/api-tips), [Lichess Terms of Service](https://lichess.org/terms-of-service).
 - The importer uses the documented reverse chronological order, `since`/`until` millisecond cursors, a page limit of 300, and clock/opening fields from the [Lichess user games endpoint](https://github.com/lichess-org/api/blob/master/doc/specs/tags/games/api-games-user-username.yaml).
+
+## 2026-12-01 — Use fixed-depth Stockfish analysis with cached per-move evidence
+
+- **Context:** M2 needs reproducible move judgments, stored evidence, and a worker that can be safely rerun.
+- **Options:** Let an LLM judge moves; evaluate positions at variable time limits; use a fixed depth and preserve engine output.
+- **Choice:** Stockfish is the only move judge. Analyze at `ANALYSIS_DEPTH` (default 16), with one engine thread and serial jobs. For each ply, save the pre-move score and best line, the post-move score, and centipawn loss from the mover's perspective. Label loss `best` (≤10 cp), `good` (≤50), `inaccuracy` (≤100), `mistake` (≤200), or `blunder` (>200). Mark a move critical at ≥100 cp loss. Phase is endgame at ≤14 points of remaining non-pawn material, opening through ply 20 otherwise, and middlegame after that. Side accuracy is the mean of `200 / (1 + exp(0.00368208 × loss_cp))` across that side's moves.
+- **Caching:** Key each completed analysis by game, exact UCI engine name, parsed engine version, and depth. Store source PGN separately and never modify it as analysis evolves.
+- **Consequences:** Repeated worker runs reuse completed records only if engine name, version, and depth all match; changing any produces a new analysis. The accuracy number is a project-defined summary and not an official platform rating. The material phase heuristic and thresholds remain starting rules, not human-calibrated measures.
+- **CI root cause and case replacements:** CI previously installed an unpinned Ubuntu package, while local development used Stockfish 19. The failing `start d4` (10 cp, at the best/good boundary) was replaced with `1.e4 e5 2.Bc4`, safely inside `good`; `1.d4 d5 2.g4` (193 cp, only 8 cp below the mistake/blunder boundary) was replaced with a clear queen-hanging rook move. The unreliable queen-escape position whose score depended on a long forced mate was replaced with `1.f3 e5 2.g4`, allowing the known Fool's Mate in one; it is checked as a mate at default depth 16. Threshold boundary behavior is covered separately by fixed-centipawn pure-function tests, with no engine involved. The exact historical CI engine version is unavailable because the previous test output did not print the UCI ID.
+- **Default-depth hand-check outcome:** The revised 18 engine-backed positions pass 18/18 on local Stockfish 19 at depth 16. `1.Nf3` at 10 cp and the other classification boundary values are tested directly in the pure classifier test; engine-backed choices avoid threshold-adjacent scores. The Fool's Mate position has a mate in one after the played move and is found by Stockfish at depth 16. The default remains depth 16.
+- **Depth-2 batch scope:** The 100-game depth-2 run was a throughput/cache smoke test only. It is not evidence of analysis quality, and no accuracy figures from it should be quoted.

@@ -4,6 +4,9 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+### Added
+- Fixed-depth Stockfish analysis with persisted per-move evidence, move labels, phase and critical-moment tags, per-side accuracy, and a cached serial worker.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

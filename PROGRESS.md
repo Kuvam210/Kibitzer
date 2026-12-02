@@ -33,3 +33,19 @@
 - **Weak:** The GitHub workflow has not run remotely because the feature branch is not pushed. The Chess.com live smoke test is intentionally pending a real contact-bearing User-Agent. Existing health endpoint is the only HTTP route; move analysis and dashboard are not built.
 - **Needed from owner:** Put a real contact email in local `.env` before the Chess.com live check; push the branch or provide repository access if a remote CI result is required.
 - **Git:** Work is on `feature/m1-import`, not `main`. M0 and M1 are split into the setup/CI, storage, Lichess, Chess.com, and documentation commits shown in the Git history.
+
+## 2026-12-01 — M2 Stockfish analysis
+- Added the `game_analyses` and `move_analyses` tables and migration. The worker now evaluates moves serially at fixed depth, saving before/after scores, best line, centipawn loss, label, phase, critical flag, and per-side accuracy. Completed results are cached by game, Stockfish name, and depth.
+- Hand-checked thresholds, accuracy curve, endgame phase, critical blunder, persistence, and cache reuse in unit tests. `ruff check`, format check, and `mypy` pass; the full suite reports 23 passed and 3 opt-in live checks skipped.
+- Real verification: Stockfish 19 analyzed one completed public game at depth 8. The opt-in 100-game live batch fetched public games serially, analyzed all 100 at depth 2 in a temporary database (400 move records), and the second run processed zero games. No game data was added to the repository.
+- **Weak:** The 100-game throughput run used depth 2, while the default is depth 16. The phase heuristic and accuracy formula are project-defined starting rules, not calibrated against human labels. The Windows worker needs `STOCKFISH_PATH` set to the installed executable in `.env`; remote GitHub Actions have not run because the branch is not pushed.
+- **Needed from owner:** Set the local Stockfish path before running the worker normally; add a real contact email before the Chess.com live check; push `main`/the feature branch if a remote CI run is wanted.
+- **Git:** M1 was merged into `main` with its individual commits preserved and tagged `v0.1.0`. M2 is on `feature/m2-analysis`.
+
+## 2026-12-01 — M2 default-depth validation and benchmark
+- Added 18 hand-checked positions covering good moves, inaccuracies, mistakes, blunders, and three forced-mate tactics. All 18 passed against Stockfish 19 at the default depth of 16. The tactical comparisons confirmed depth 2 did not see the forced mates in those three positions.
+- Investigated the initial failures: engine hash reuse made position scores depend on earlier test games; a depth-2 expectation for `1.g4` was also wrong because depth 2 already labeled it a mistake. The evaluator now clears the hash per game. No thresholds or default depth needed changing; see `DECISIONS.md`.
+- Benchmarked five completed games at depth 16/one thread: **8.794 s/game mean**, **5.672–18.606 s range**, estimate **4,397 s (~1.22 h) for 500 games**. Depth 16 is practical for a background batch; see `LEARNING.md`.
+- Clarification: the previously recorded 100-game depth-2 run was a throughput/cache smoke test only. It must not be used as analysis-quality evidence, and no accuracy figures from it should be quoted. Its only result was that the batch completed and the second pass reused cached analyses.
+- M2 remains unmerged and untagged until the owner confirms that GitHub CI is green.
+- **Remote CI correction:** the feature branch had previously been pushed, but the three latest default-depth verification commits are local and ahead of `origin/feature/m2-analysis`. Current GitHub CI status has not been confirmed. No M2 merge or tag was made.

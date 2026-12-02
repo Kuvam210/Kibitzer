@@ -15,8 +15,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
-      - name: Install Stockfish
-        run: sudo apt-get update && sudo apt-get install -y stockfish
+      - name: Install pinned Stockfish 19
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/stockfish-19.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz \
+            --output "$archive"
+          echo "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/stockfish-19"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/stockfish-19"
+          chmod +x "$RUNNER_TEMP/stockfish-19/stockfish/stockfish-linux-x86-64-universal"
+          echo "STOCKFISH_PATH=$RUNNER_TEMP/stockfish-19/stockfish/stockfish-linux-x86-64-universal" >> "$GITHUB_ENV"
       - name: Install project
         run: uv sync --locked --all-groups
       - name: Lint
@@ -24,6 +34,6 @@ jobs:
       - name: Type check
         run: uv run mypy
       - name: Tests
-        run: uv run pytest
+        run: uv run pytest -s
       - name: Dependency audit
         run: uv run pip-audit --skip-editable

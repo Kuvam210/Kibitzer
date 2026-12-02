@@ -5,6 +5,8 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_ANALYSIS_DEPTH = 16
+
 
 class Settings(BaseSettings):
     """Settings shared by the API, importer, and analysis worker."""
@@ -13,7 +15,7 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/chess_tracker.db"
     stockfish_path: str = Field(default="stockfish", min_length=1)
-    analysis_depth: int = Field(default=16, ge=1, le=40)
+    analysis_depth: int = Field(default=DEFAULT_ANALYSIS_DEPTH, ge=1, le=40)
     import_user_agent: str = "ChessTracker/0.0.1 (contact: set-your-email@example.com)"
     llm_provider: str = "mock"
     llm_api_key: str | None = None

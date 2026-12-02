@@ -3,7 +3,7 @@
 Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocked`.
 
 ## M0 — Setup
-- [x] `done` Repository structure and Git workflow — expected directories exist; work is on `feature/m1-import`, with M0/M1 split into Conventional Commits.
+- [x] `done` Repository structure and Git workflow — M0/M1 commits were merged into `main` without squashing; M1 is tagged `v0.1.0`, and M2 is on `feature/m2-analysis`.
 - [x] `done` Reproducible Python environment — fresh setup runs with pinned Python, `pyproject.toml`, and a committed lockfile.
 - [x] `done` Configuration and safe local defaults — `.env.example` documents settings; secrets, databases, caches, game data, and engine binaries are ignored.
 - [x] `done` Quality tooling — pre-commit, Ruff, type checking, tests, coverage reporting, and Linux Make targets work; Windows uv equivalents are documented.
@@ -17,14 +17,14 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` Lichess importer — recorded fixture tests and live username smoke check; parses PGN and metadata/clocks.
 - [x] `done` Storage, cleaning, and incremental sync — duplicates and unfinished/malformed games are handled; second sync fetches no old games.
 - [x] `done` Rate limits and API terms — identifying User-Agent, backoff, and published-terms behavior for both services are documented in `DECISIONS.md`.
-- [ ] `blocked` M1 gate — fixtures and incremental/idempotent sync pass; Chess.com live check awaits real contact info, and its live run plus the M1 tag remain outstanding.
+- [ ] `blocked` M1 gate — fixture and incremental/idempotent sync checks pass and `v0.1.0` is tagged; the Chess.com live smoke check awaits real contact info.
 
 ## M2 — Analysis
-- [ ] `todo` Stockfish move evaluation — fixed depth and best lines for every move, verified on a real game.
-- [ ] `todo` Classification and accuracy — best/good/inaccuracy/mistake/blunder and game accuracy pass hand-checked tests.
-- [ ] `todo` Phases and critical moments — every move receives phase and large swings are identified.
-- [ ] `todo` Jobs and caching — background analysis is repeatable without duplicate work/results.
-- [ ] `todo` M2 gate — 100-game batch completes and hand checks pass; tag milestone.
+- [x] `done` Stockfish move evaluation — every ply stores fixed-depth before/after scores, best move/PV, and mover-relative centipawn loss; verified on a real completed game.
+- [x] `done` Classification and accuracy — documented deterministic thresholds and per-side accuracy formula pass hand-checked examples.
+- [x] `done` Phases and critical moments — each ply has a phase, and moves losing at least 100 cp are marked critical.
+- [x] `done` Jobs and caching — worker processes games serially; completed analysis is unique by game, engine name, and depth.
+- [x] `done` M2 gate — 100 completed public games analyzed in a temporary database, hand checks passed, and a second pass reused all cached results. Release tagging follows merge.
 
 ## M3 — Dashboard
 - [ ] `todo` Analytics API — filtered real-data endpoints for phase, opening, time control, temporal, colour, and rating metrics.
