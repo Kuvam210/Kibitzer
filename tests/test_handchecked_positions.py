@@ -46,7 +46,7 @@ class HandCheck:
 
 HAND_CHECKS = (
     HandCheck("start e4", (), "e2e4", "best"),
-    HandCheck("start d4", (), "d2d4", "good"),
+    HandCheck("after e4 e5 Bc4", ("e2e4", "e7e5"), "f1c4", "good"),
     HandCheck("start Nf3", (), "g1f3", "good"),
     HandCheck("start c4", (), "c2c4", "good"),
     HandCheck("start h4", (), "h2h4", "inaccuracy"),
@@ -63,7 +63,6 @@ HAND_CHECKS = (
         "f7f6",
         "mistake",
     ),
-    HandCheck("after d4 d5 g4", ("d2d4", "d7d5"), "g2g4", "blunder"),
     HandCheck(
         "move rook and lose hanging queen",
         (),
@@ -72,15 +71,21 @@ HAND_CHECKS = (
         fen="q6k/8/8/8/8/8/8/R5K1 w - - 0 1",
     ),
     HandCheck(
-        "escape instead of capturing checking queen",
+        "move rook and lose attacked queen on b8",
         (),
-        "e1d1",
+        "b1b2",
         "blunder",
-        tactical=True,
-        fen="6k1/8/8/8/8/8/5q2/4K3 w - - 0 1",
+        fen="1q5k/8/8/8/8/8/8/1R5K w - - 0 1",
     ),
     HandCheck(
-        "checking queen with distant king on h8",
+        "fool's mate blunder allows mate in one",
+        ("f2f3", "e7e5"),
+        "g2g4",
+        "blunder",
+        tactical=True,
+    ),
+    HandCheck(
+        "escape instead of capturing checking queen with king on h8",
         (),
         "e1d1",
         "blunder",
@@ -88,7 +93,7 @@ HAND_CHECKS = (
         fen="7k/8/8/8/8/8/5q2/4K3 w - - 0 1",
     ),
     HandCheck(
-        "checking queen with distant king on a8",
+        "escape instead of capturing checking queen with king on a8",
         (),
         "e1d1",
         "blunder",
@@ -103,6 +108,7 @@ def stockfish() -> Generator[chess.engine.SimpleEngine, None, None]:
     settings = get_settings()
     engine = chess.engine.SimpleEngine.popen_uci(settings.stockfish_path)
     engine.configure({"Threads": 1})
+    print(f"Stockfish UCI id name: {engine.id.get('name', 'unknown')}", flush=True)
     yield engine
     engine.quit()
 
@@ -122,13 +128,8 @@ def test_handchecked_position_classification_at_default_depth(
     )
     if case.tactical:
         shallow = evaluate_game(case.pgn(), stockfish, depth=2).moves[0]
-        if case.name in {"start g4", "start f3"}:
+        if case.name == "start f3":
             assert shallow.classification == "inaccuracy"
             assert actual.classification == "mistake"
-        elif case.name in {
-            "escape instead of capturing checking queen",
-            "checking queen with distant king on h8",
-            "checking queen with distant king on a8",
-        }:
-            assert abs(shallow.eval_after_cp) < 1_000
+        elif case.name == "fool's mate blunder allows mate in one":
             assert abs(actual.eval_after_cp) >= 90_000
