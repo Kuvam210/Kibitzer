@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 import chess.engine
@@ -12,10 +13,13 @@ from chess_tracker.analysis import evaluate_game
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
 
 
-def engine_name(engine: chess.engine.SimpleEngine) -> str:
-    """Return an engine identity suitable for the analysis cache key."""
+def engine_identity(engine: chess.engine.SimpleEngine) -> tuple[str, str]:
+    """Return the UCI engine name and a version string for cache provenance."""
     identity = engine.id
-    return str(identity.get("name") or identity.get("author") or "unknown-engine")
+    name = str(identity.get("name") or identity.get("author") or "unknown-engine")
+    version_match = re.search(r"(?:^|\s)(?:v)?(\d+(?:\.\d+)*)$", name)
+    version = version_match.group(1) if version_match else str(identity.get("version") or "unknown")
+    return name, version
 
 
 def analyze_game_record(
@@ -25,15 +29,19 @@ def analyze_game_record(
     depth: int,
     *,
     engine_id: str | None = None,
+    engine_version: str | None = None,
 ) -> GameAnalysis:
     """Analyze one stored game or return its completed cached analysis."""
     if depth < 1:
         raise ValueError("analysis depth must be positive")
-    identity = engine_id or engine_name(engine)
+    identity, detected_version = engine_identity(engine)
+    identity = engine_id or identity
+    version = engine_version or detected_version
     analysis = session.scalar(
         select(GameAnalysis).where(
             GameAnalysis.game_id == game.id,
             GameAnalysis.engine_name == identity,
+            GameAnalysis.engine_version == version,
             GameAnalysis.depth == depth,
         )
     )
@@ -43,6 +51,7 @@ def analyze_game_record(
         analysis = GameAnalysis(
             game_id=game.id,
             engine_name=identity,
+            engine_version=version,
             depth=depth,
             status="queued",
         )
@@ -85,6 +94,7 @@ def analyze_game_record(
             select(GameAnalysis).where(
                 GameAnalysis.game_id == game.id,
                 GameAnalysis.engine_name == identity,
+                GameAnalysis.engine_version == version,
                 GameAnalysis.depth == depth,
             )
         )
@@ -108,9 +118,10 @@ def run_pending_analyses(
     # The engine identity is only known after startup; inspect once, then select the queue.
     with chess.engine.SimpleEngine.popen_uci(stockfish_path) as engine:
         engine.configure({"Threads": 1})
-        identity = engine_name(engine)
+        identity, version = engine_identity(engine)
         completed_ids = select(GameAnalysis.game_id).where(
             GameAnalysis.engine_name == identity,
+            GameAnalysis.engine_version == version,
             GameAnalysis.depth == depth,
             GameAnalysis.status == "complete",
         )
@@ -119,5 +130,7 @@ def run_pending_analyses(
             query = query.limit(limit)
         games = list(session.scalars(query))
         for game in games:
-            analyze_game_record(session, game, engine, depth, engine_id=identity)
+            analyze_game_record(
+                session, game, engine, depth, engine_id=identity, engine_version=version
+            )
         return len(games)

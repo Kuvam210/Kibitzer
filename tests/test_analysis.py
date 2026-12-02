@@ -36,12 +36,15 @@ SAMPLE_PGN = """[Event "Analysis test"]
 class FakeEngine:
     """Return controlled white-perspective scores and legal PV moves."""
 
-    id = {"name": "Fake Stockfish"}
+    id = {"name": "Fake Stockfish 1.2"}
     options: dict[str, object] = {}
 
     def __init__(self, scores: list[int]) -> None:
         self._scores = iter(scores)
         self.calls = 0
+
+    def configure(self, _options: dict[str, object]) -> None:
+        return None
 
     def analyse(self, board: chess.Board, limit: chess.engine.Limit) -> chess.engine.InfoDict:
         del limit
@@ -53,18 +56,25 @@ class FakeEngine:
         }
 
 
-def test_loss_classification_and_accuracy_boundaries() -> None:
-    assert [classify_loss(value) for value in (0, 10, 11, 50, 51, 100, 101, 200, 201)] == [
-        "best",
-        "best",
-        "good",
-        "good",
-        "inaccuracy",
-        "inaccuracy",
-        "mistake",
-        "mistake",
-        "blunder",
-    ]
+@pytest.mark.parametrize(
+    ("loss_cp", "expected"),
+    [
+        (10, "best"),
+        (11, "good"),
+        (50, "good"),
+        (51, "inaccuracy"),
+        (100, "inaccuracy"),
+        (101, "mistake"),
+        (200, "mistake"),
+        (201, "blunder"),
+    ],
+)
+def test_loss_classification_boundaries(loss_cp: int, expected: str) -> None:
+    assert classify_loss(loss_cp) == expected
+
+
+def test_loss_classification_negative_loss_is_best() -> None:
+    assert classify_loss(0) == "best"
     assert move_accuracy(0) == 100
     assert move_accuracy(200) < move_accuracy(100)
     assert move_accuracy(-10) == 100
@@ -128,10 +138,26 @@ def test_analysis_is_persisted_and_cached_by_engine_and_depth(tmp_path: Path) ->
         )
 
         assert first.status == "complete"
+        assert first.engine_name == "Fake Stockfish 1.2"
+        assert first.engine_version == "1.2"
+        assert first.depth == 12
         assert first.id == second.id
         assert len(first.moves) == 3
         assert session.scalar(select(GameAnalysis).where(GameAnalysis.depth == 12)) is not None
         assert fake_engine.calls == 4
+
+        fake_engine.id = {"name": "Fake Stockfish 2.0"}
+        fake_engine._scores = iter([100, 70, 110, 90] * 2)
+        changed_engine = analyze_game_record(
+            session, game, cast(chess.engine.SimpleEngine, fake_engine), 12
+        )
+        changed_depth = analyze_game_record(
+            session, game, cast(chess.engine.SimpleEngine, fake_engine), 10
+        )
+        assert changed_engine.id != first.id
+        assert changed_engine.engine_version == "2.0"
+        assert changed_depth.depth == 10
+        assert fake_engine.calls == 12
     engine_db.dispose()
 
 

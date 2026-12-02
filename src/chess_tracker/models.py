@@ -58,12 +58,19 @@ class GameAnalysis(Base):
 
     __tablename__ = "game_analyses"
     __table_args__ = (
-        UniqueConstraint("game_id", "engine_name", "depth", name="uq_analysis_game_engine_depth"),
+        UniqueConstraint(
+            "game_id",
+            "engine_name",
+            "engine_version",
+            "depth",
+            name="uq_analysis_game_engine_version_depth",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), nullable=False)
     engine_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(50), nullable=False, default="unknown")
     depth: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
     white_accuracy: Mapped[float | None]
