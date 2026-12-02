@@ -22,7 +22,7 @@ uv run pre-commit install
 
 In PowerShell I create `.env` with `Copy-Item .env.example .env`, then set `STOCKFISH_PATH` and `IMPORT_USER_AGENT` there.
 
-I install Stockfish separately and set `STOCKFISH_PATH` in `.env` to its executable. For example, on Windows I use the path printed by `Get-Command stockfish` or the location where my package manager installed it. The executable is not committed to this repository.
+Install the official Stockfish **19** release and set `STOCKFISH_PATH` in `.env` to its executable. CI downloads the Linux release archive and checks its SHA-256 before use. For the matching Windows build, use [the Stockfish 19 release](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19); its Windows universal ZIP SHA-256 is `3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7`. The executable is not committed. The pinned version and bump procedure are recorded in `DECISIONS.md`.
 
 | Linux Make target | Windows command |
 |---|---|
@@ -32,7 +32,7 @@ I install Stockfish separately and set `STOCKFISH_PATH` in `.env` to its executa
 | `make run` | `uv run uvicorn chess_tracker.app:app --reload --app-dir src` |
 | `make worker` | `uv run python -m chess_tracker.worker` |
 
-The worker analyzes imported games that do not yet have a completed result for the configured Stockfish engine and depth. It processes games serially and skips cached results.
+The worker analyzes imported games that do not yet have a completed result for the configured Stockfish name, version, and depth. It processes games serially and skips cached results only when all three match.
 
 After setup, I start the API with `make run` on Linux or the `uv run uvicorn ...` command in the table on Windows. Then I can check `http://127.0.0.1:8000/health`. The endpoint only confirms that the API process is responding; it does not mean analysis features are ready.
 
