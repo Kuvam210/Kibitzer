@@ -1,5 +1,14 @@
 # Decisions
 
+## 2026-12-03 — Defer a sourced, evidence-bound coach knowledge base to M5
+
+- **Context:** The M5 coach may use short chess concept notes to explain terminology, but notes must not become unsupported explanations of why a move was played or why it is good or bad.
+- **Options:** Ingest chess books broadly; rely on model knowledge alone; use only verified openly licensed or public-domain sources and retrieve short notes through motifs detected by project code.
+- **Choice:** Defer all knowledge-base collection and coach implementation until M5. Do not ingest copyrighted books. Candidate source families are Lichess puzzle theme data and opening database, Wikipedia/Wikibooks chess articles, and public-domain classics; each specific source must have its license and attribution requirements verified and recorded here before use. Create one short note per motif/principle, each with source attribution. Coach input will combine engine evaluation before/after and best line, features detected by our own code with python-chess, and only notes retrieved by those detected tags.
+- **Grounding rule:** Engine lines and detected features are the only support for move-specific claims. Notes define terms only. If no feature is detected, explain from engine evidence alone and keep the answer narrower. Do not use a general chess principle as the reason for a move unless the engine line supports it.
+- **Evaluation:** At M5, run at least 30 positions with and without retrieved notes and give the owner a review sheet to mark errors. Report the counts/results the owner returns; do not generate or imply human evaluation results before that review.
+- **Consequences:** The candidate sources are not yet approved for ingestion, and no coach code or note corpus is part of the current milestones. License review and the human evaluation are explicit M5 acceptance work.
+
 ## 2026-12-01 — Use SQLite for the first local version
 
 - **Context:** I need durable game and analysis storage without asking a new user to run a database server.
