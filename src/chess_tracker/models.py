@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -26,6 +27,14 @@ class Game(Base):
     __tablename__ = "games"
     __table_args__ = (
         UniqueConstraint("platform", "external_id", name="uq_games_platform_external_id"),
+        Index("ix_games_played_at_utc", "played_at_utc"),
+        Index("ix_games_platform", "platform"),
+        Index("ix_games_time_control", "time_control"),
+        Index("ix_games_user_color", "user_color"),
+        Index("ix_games_platform_played_at_utc", "platform", "played_at_utc"),
+        Index("ix_games_time_control_played_at_utc", "time_control", "played_at_utc"),
+        Index("ix_games_user_color_played_at_utc", "user_color", "played_at_utc"),
+        Index("ix_games_opening", "opening"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -37,6 +46,7 @@ class Game(Base):
     user_color: Mapped[str] = mapped_column(String(10), nullable=False)
     played_date: Mapped[str | None] = mapped_column(String(10))
     utc_time: Mapped[str | None] = mapped_column(String(8))
+    played_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     white: Mapped[str] = mapped_column(String(100), nullable=False)
     black: Mapped[str] = mapped_column(String(100), nullable=False)
     white_rating: Mapped[int | None] = mapped_column(Integer)
