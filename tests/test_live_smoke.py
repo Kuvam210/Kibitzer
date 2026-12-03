@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import chess.engine
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from chess_tracker.analysis import evaluate_game
 from chess_tracker.analysis_jobs import run_pending_analyses
+from chess_tracker.analytics_api import get_session
+from chess_tracker.app import app
 from chess_tracker.config import get_settings
 from chess_tracker.database import save_games
 from chess_tracker.importers.lichess import LichessImporter, sync_lichess_user
@@ -74,6 +78,62 @@ def test_live_stockfish_evaluates_one_completed_public_game() -> None:
 
     assert len(result.moves) == len(games[0].moves_san)
     assert result.moves[0].best_move_uci is not None
+
+
+@pytest.mark.live
+@pytest.mark.skipif(
+    os.getenv("CHESS_TRACKER_LIVE_TESTS") != "1", reason="set CHESS_TRACKER_LIVE_TESTS=1"
+)
+def test_live_dashboard_aggregates_one_real_stockfish_analysis(tmp_path: Path) -> None:
+    """Exercise import, default-depth analysis, and the dashboard API end to end."""
+    settings = get_settings()
+    importer = LichessImporter(
+        settings.import_user_agent,
+        page_size=1,
+        max_total_games=1,
+    )
+    try:
+        games = importer.fetch_games("DrNykterstein")
+    finally:
+        importer.close()
+    assert games, "the public account returned no completed games"
+
+    database_path = tmp_path / "live-dashboard.db"
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path.as_posix()}")
+    command.upgrade(config, "head")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    try:
+        with Session(engine) as session:
+            assert save_games(session, "lichess", "DrNykterstein", games) == 1
+            session.commit()
+            processed = run_pending_analyses(session, settings.stockfish_path, depth=16)
+            assert processed == 1
+
+        def override_session() -> Iterator[Session]:
+            with Session(engine) as session:
+                yield session
+
+        app.dependency_overrides[get_session] = override_session
+        try:
+            with TestClient(app) as client:
+                response = client.get("/api/analytics")
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert data["empty"] is False
+            assert data["profile"]["engine_version"] == "19"
+            assert data["profile"]["depth"] == 16
+            assert data["accuracy"]["phase"]
+            assert data["accuracy"]["opening"]
+            assert data["accuracy"]["time_control"]
+            assert data["accuracy"]["colour"]
+            assert data["accuracy"]["time_of_day"]
+            assert data["accuracy"]["day_of_week"]
+            assert data["rating_trend"]
+        finally:
+            app.dependency_overrides.clear()
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.live
