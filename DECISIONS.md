@@ -47,6 +47,28 @@
 - **Bumping the pin:** Select an official release, update the CI download tag and SHA-256, update the Windows release/checksum here and in README, then run the full hand-checked suite and record any changed evaluations before committing.
 - **Consequences:** The local executable reports UCI `Stockfish 19`; the old apt-based CI job did not log its UCI ID and its logs were inaccessible, so its exact binary version cannot be recovered. CI and the local test output now expose the UCI ID; both are pinned to version 19 going forward.
 
+## 2026-12-03 — Store UTC game times and use the configured local timezone for analytics
+
+- **Context:** Hour-of-day, weekday, and local-date filters must agree even when a game crosses UTC midnight. Windows also lacks the IANA timezone database used by Python's `zoneinfo`.
+- **Options:** Store only the original PGN strings and group at request time; store a normalized UTC timestamp and convert it for each requested timezone.
+- **Choice:** Add nullable `played_at_utc`, backfill only rows with a valid date and time, and parse future imports into UTC. `USER_TIMEZONE` defaults to UTC; each analytics request can override it. Date-range boundaries are local calendar days converted to UTC.
+- **Consequences:** Invalid or incomplete PGN times remain null rather than guessed. They remain eligible for non-temporal analytics but not date filters, local-hour/weekday groups, or rating trend. The `tzdata` dependency supplies IANA zones on Windows.
+
+## 2026-12-03 — Keep analytics on one completed engine profile
+
+- **Context:** Move accuracy from different engine versions or search depths cannot be combined as if it were measured the same way.
+- **Options:** Mix every completed analysis; require a profile choice; select the newest profile and return it with the response.
+- **Choice:** Select one exact engine name/version/depth profile, most recently completed by default. An API caller can request an older version/depth pair. The dashboard displays the selected profile and each chart reports distinct games and user moves.
+- **Consequences:** A newly analyzed game may appear under the newest profile while older games remain under their previous profile until reanalyzed. Charts never mix those results.
+
+## 2026-12-03 — Use indexed SQLite filters and local Chart.js 4.5.1
+
+- **Context:** The analytics page needs date, platform, time-control, and colour filters plus several small charts, without a frontend build or remote runtime assets.
+- **Options:** Add a frontend framework and bundler; draw every chart manually; use a pinned chart library served from the application.
+- **Choice:** Keep responsive static HTML/CSS/JavaScript and vendor Chart.js 4.5.1's UMD build and MIT license. Add indexes for `played_at_utc`, platform, time control, user colour, their common date-filter pairs, and opening.
+- **Reference:** [Chart.js v4.5.1 release](https://github.com/chartjs/Chart.js/releases/tag/v4.5.1).
+- **Consequences:** No CDN is needed to render the page. The local bundle SHA-256 is `48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a`. A local synthetic 3,000-game/120,000-user-move request took 1.465 seconds; much larger archives may need SQL-side aggregation or pagination.
+
 ## 2026-12-01 — Hold Chess.com automated imports pending permission (superseded)
 
 - **Context:** The project brief asks me to import games through the public API. Chess.com's PubAPI guidance says the published API is available to standalone apps, but its User Agreement also restricts downloading or derivative use of user game activity except where expressly permitted and has a broad restriction on automated/AI use to build educational tools. The API help page and agreement do not make clear whether this personal study tool's automated imports and engine/LLM analysis are permitted.

@@ -27,10 +27,10 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` M2 gate — 100 completed public games analyzed in a temporary database, hand checks passed at default depth, and a second pass reused cached results. M2 merged through PR #1 and tagged `v0.2.0`.
 
 ## M3 — Dashboard
-- [ ] `doing` Aggregation tests — hand-computable seeded cases cover metrics, filters, engine/depth selection, timezone/day boundaries, sparse and empty data.
-- [ ] `todo` Analytics API and migration — UTC game timestamp and indexed filter columns feed documented real-data aggregates.
-- [ ] `todo` Dashboard UI — plain responsive HTML/JS uses local pinned Chart.js and labels sample sizes and empty states.
-- [ ] `todo` M3 gate — API and charts checked against seeded data plus a real database; push branch and wait for owner-confirmed green CI; tag milestone only after merge.
+- [x] `done` Aggregation tests — hand-computable seeded cases cover all requested metrics and filters, engine/depth selection, timezone/day boundaries, sparse and empty data.
+- [x] `done` Analytics API and migration — UTC game timestamps and indexes support the documented filters; benchmark recorded for 3,000 games.
+- [x] `done` Dashboard UI — responsive plain HTML/JS uses local pinned Chart.js and shows sample counts and empty states without sample statistics.
+- [ ] `doing` M3 gate — seeded cases and a real depth-16 analyzed game pass locally; push branch and wait for owner-confirmed green CI before merge or tag.
 
 ## M4 — Weakness detection
 - [ ] `todo` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.

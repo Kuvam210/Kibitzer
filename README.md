@@ -6,7 +6,7 @@ A tool that pulls your games from Chess.com and Lichess, analyzes every move wit
 
 I'm building this because I play chess and want a clearer answer to *what should I fix?* Chess.com and Lichess already show your blunders per game, and tools like Aimchess and Lichess Insights cover parts of this. What I want is one place that combines both platforms, finds the patterns across hundreds of games, explains them in plain language, and turns them into training. This project tries to answer one question: **what is the most useful thing I can work on to get better?**
 
-> **Status:** setup, SQLite storage, public archive importers, and fixed-depth Stockfish analysis are implemented. The Chess.com live check is waiting for a real contact value in `.env`; dashboard, coaching, and training features remain planned.
+> **Status:** setup, SQLite storage, public archive importers, fixed-depth Stockfish analysis, and the analytics dashboard are implemented. The Chess.com live check is waiting for a real contact value in `.env`; coaching and training features remain planned.
 
 This is an independent project and is not affiliated with Chess.com or Lichess.
 
@@ -20,7 +20,7 @@ uv sync --locked --all-groups
 uv run pre-commit install
 ```
 
-In PowerShell I create `.env` with `Copy-Item .env.example .env`, then set `STOCKFISH_PATH` and `IMPORT_USER_AGENT` there.
+In PowerShell I create `.env` with `Copy-Item .env.example .env`, then set `STOCKFISH_PATH`, `USER_TIMEZONE`, and `IMPORT_USER_AGENT` there.
 
 Install the official Stockfish **19** release and set `STOCKFISH_PATH` in `.env` to its executable. CI downloads the Linux release archive and checks its SHA-256 before use. For the matching Windows build, use [the Stockfish 19 release](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19); its Windows universal ZIP SHA-256 is `3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7`. The executable is not committed. The pinned version and bump procedure are recorded in `DECISIONS.md`.
 
@@ -35,6 +35,10 @@ Install the official Stockfish **19** release and set `STOCKFISH_PATH` in `.env`
 The worker analyzes imported games that do not yet have a completed result for the configured Stockfish name, version, and depth. It processes games serially and skips cached results only when all three match.
 
 After setup, I start the API with `make run` on Linux or the `uv run uvicorn ...` command in the table on Windows. Then I can check `http://127.0.0.1:8000/health`. The endpoint only confirms that the API process is responding; it does not mean analysis features are ready.
+
+After importing games and running the worker, I open `http://127.0.0.1:8000/` for the dashboard. It shows accuracy by phase, opening, time control, local hour, weekday, and colour, plus rating history by platform and time control. Date filters use calendar days in the selected timezone. `USER_TIMEZONE` sets the default; the dashboard can override it. The API chooses the most recently completed engine name/version/depth profile and returns that profile in its response, so the charts never combine results from different analysis settings. Each average shows its game and move sample counts. No sample statistics are bundled with the page.
+
+The dashboard API is `GET /api/analytics`. It accepts `start_date`, `end_date`, `platform`, `time_control`, `colour`, `timezone`, and an optional paired `engine_version` plus `depth`. Chart.js 4.5.1 is served from a local vendored copy; no chart assets load from a CDN and the page has no build step.
 
 Common Linux jobs are `make setup`, `make run`, `make worker`, `make test`, `make lint`, and `make check`. On Windows, the table above gives their equivalents.
 
@@ -96,10 +100,10 @@ This keeps the explanations grounded and cuts down hallucination. I also plan to
 - Moves are classified as best (≤10 cp lost), good (≤50), inaccuracy (≤100), mistake (≤200), or blunder (>200)
 - Each side gets an accuracy summary from its average move quality
 - Every move is tagged opening, middlegame, or endgame; losses of at least 100 cp are marked critical
-- Completed results are cached by game, engine name, and depth; rerunning the worker skips them
+- Completed results are cached by game, engine name, engine version, and depth; rerunning the worker skips them only when all match
 
 ### 3. Analytics dashboard
-A combined view of performance across both platforms:
+A combined view of performance across imported platforms:
 - **Accuracy by phase:** opening vs middlegame vs endgame
 - **Accuracy by opening:** which openings you play well and badly
 - **Results by time control**
@@ -107,6 +111,7 @@ A combined view of performance across both platforms:
 - **Rating trend** over time, per platform and per time control
 - **Colour split:** White vs Black results and accuracy
 - Filters for date range, platform, time control, and colour
+- The current engine profile and sample counts are shown with the results
 
 ### 4. Weakness detection
 - Each mistake is tagged with a pattern, for example: missed fork, hanging piece, missed mate, missed tactic, endgame conversion failure, king safety lapse, bad trade
