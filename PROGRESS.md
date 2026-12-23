@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-23 — Isolated dashboard demo
+
+- Added a fictional seed command and a read-only demo dashboard with a visible banner. The normal database connection rejects marked demo files.
+- Verified repeat seeding, isolation, read-only access, and banner behavior in tests. The full suite passed with 72 passed and 5 opt-in live tests skipped. Ruff and mypy passed.
+- Captured and inspected desktop and mobile screenshots from the running demo app using Brave and Playwright. The scores are fictional and have no Stockfish analysis behind them.
+
 ## 2026-12-01 — M0 acceptance checks defined
 - Created a milestone checklist from the README roadmap in `PLAN.md`.
 - Acceptance check: each item states a measurable test, command, or result.

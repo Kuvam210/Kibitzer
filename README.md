@@ -42,6 +42,48 @@ The dashboard API is `GET /api/analytics`. It accepts `start_date`, `end_date`, 
 
 Common Linux jobs are `make setup`, `make run`, `make worker`, `make test`, `make lint`, and `make check`. On Windows, the table above gives their equivalents.
 
+### Import and analyze your games on Windows
+
+Run these PowerShell commands from the project root after setup. Replace the two usernames with your own. Set `STOCKFISH_PATH` and a real contact address in `IMPORT_USER_AGENT` in `.env` first.
+
+```powershell
+uv run alembic upgrade head
+uv run python -m chess_tracker.import_cli --platform lichess --username YOUR_LICHESS_USERNAME
+uv run python -m chess_tracker.import_cli --platform chesscom --username YOUR_CHESSCOM_USERNAME
+do {
+    $result = uv run python -m chess_tracker.worker
+    if ($LASTEXITCODE -ne 0) { throw "Analysis worker failed" }
+    $result | Write-Output
+} until ($result -match '^Analyzed 0 pending game')
+uv run uvicorn chess_tracker.app:app --reload --app-dir src
+```
+
+Each worker run processes all pending games it finds. The loop repeats until a run reports zero pending games. Open `http://127.0.0.1:8000/` after the server starts. The importers keep completed games and the dashboard reads the database configured by `DATABASE_URL`.
+
+### Fictional demo dashboard
+
+To explore the charts without importing games or running Stockfish, run these commands in PowerShell from the project root.
+
+```powershell
+uv run python -m chess_tracker.seed_demo
+uv run uvicorn chess_tracker.demo_app:app --port 8001 --app-dir src
+```
+
+Open `http://127.0.0.1:8001/`. The **Demo data** banner identifies the fictional games and scores. The seed command writes only to `data/demo/chess_tracker_demo.db` and can be run repeatedly. The demo dashboard reads that marked database in read-only mode. Normal imports and the worker reject demo databases. Your `DATABASE_URL` is unused by the demo workflow.
+
+The screenshots below use this fictional dataset. The scores are invented for the charts and have no Stockfish analysis behind them.
+
+![Desktop dashboard with a Demo data banner and fictional charts](docs/screenshots/demo-dashboard.png)
+
+<details>
+<summary>Mobile dashboard screenshot</summary>
+
+![Mobile dashboard with a Demo data banner](docs/screenshots/demo-mobile.png)
+
+</details>
+
+To regenerate the screenshots with an installed Chromium browser, run `uv run --with playwright==1.66.1 python scripts/capture_demo.py --browser-path "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"`. Omit `--browser-path` if Playwright's Chromium is installed.
+
 ### Import games
 
 After setup, I apply the database migration and import a public username:
