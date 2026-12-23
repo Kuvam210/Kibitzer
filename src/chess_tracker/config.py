@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/chess_tracker.db"
     stockfish_path: str = Field(default="stockfish", min_length=1)
     analysis_depth: int = Field(default=DEFAULT_ANALYSIS_DEPTH, ge=1, le=40)
+    user_timezone: str = "UTC"
     import_user_agent: str = "ChessTracker/0.0.1 (contact: set-your-email@example.com)"
     llm_provider: str = "mock"
     llm_api_key: str | None = None

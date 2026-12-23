@@ -23,13 +23,14 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` Stockfish move evaluation — every ply stores fixed-depth before/after scores, best move/PV, and mover-relative centipawn loss; verified on a real completed game.
 - [x] `done` Classification and accuracy — documented deterministic thresholds and per-side accuracy formula pass hand-checked examples.
 - [x] `done` Phases and critical moments — each ply has a phase, and moves losing at least 100 cp are marked critical.
-- [x] `done` Jobs and caching — worker processes games serially; completed analysis is unique by game, engine name, and depth.
-- [x] `done` M2 gate — 100 completed public games analyzed in a temporary database, hand checks passed, and a second pass reused all cached results. Release tagging follows merge.
+- [x] `done` Jobs and caching — worker processes games serially; completed analysis is unique by game, engine name, engine version, and depth.
+- [x] `done` M2 gate — 100 completed public games analyzed in a temporary database, hand checks passed at default depth, and a second pass reused cached results. M2 merged through PR #1 and tagged `v0.2.0`.
 
 ## M3 — Dashboard
-- [ ] `todo` Analytics API — filtered real-data endpoints for phase, opening, time control, temporal, colour, and rating metrics.
-- [ ] `todo` Frontend charts — plain HTML/JS charts and board component render results with filters.
-- [ ] `todo` M3 gate — all charts checked against real analyzed data; tag milestone.
+- [x] `done` Aggregation tests — hand-computable seeded cases cover all requested metrics and filters, engine/depth selection, timezone/day boundaries, sparse and empty data.
+- [x] `done` Analytics API and migration — UTC game timestamps and indexes support the documented filters; benchmark recorded for 3,000 games.
+- [x] `done` Dashboard UI — responsive plain HTML/JS uses local pinned Chart.js and shows sample counts and empty states without sample statistics.
+- [ ] `doing` M3 gate — seeded cases and a real depth-16 analyzed game pass locally; push branch and wait for owner-confirmed green CI before merge or tag.
 
 ## M4 — Weakness detection
 - [ ] `todo` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.
@@ -37,10 +38,12 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [ ] `todo` M4 gate — real analyzed data report inspected; tag milestone.
 
 ## M5 — LLM coach
-- [ ] `todo` Grounded provider interface — calls require structured engine data and configurable provider/mock.
-- [ ] `todo` Output guard — unprovided moves trigger one regeneration then template fallback; deliberately bad response is tested and trigger rate logged.
+- [ ] `todo` Licensed concept knowledge base — do not ingest copyrighted books; before using any candidate source, verify and record its license and attribution requirements in `DECISIONS.md`. Candidates are Lichess puzzle theme data and opening database, Wikipedia/Wikibooks chess articles, and public-domain classics. Write one short sourced concept note per motif or principle (including forks, pins, skewers, hanging pieces, back-rank mates, passed/isolated pawns, king safety, opposition, and similar concepts). No sources or notes are to be built before M5.
+- [ ] `todo` Grounded provider interface — coach input combines Stockfish evidence (evaluation before/after and best line), features detected by project code using python-chess, and only concept notes retrieved using those detected motif tags; provider and mock are configurable.
+- [ ] `todo` Evidence-bound explanations — test that each move-specific claim traces to an engine line or detected feature; concept notes explain terms only. If no motif is detected, explain from engine evidence alone and say less. Never present a general principle as the reason for a move unless the engine line supports it. Test one regeneration for unsupported claims, then template fallback; log guard triggers.
 - [ ] `todo` Summaries and usage controls — whole-game summaries use engine records; API usage is capped/logged.
-- [ ] `todo` M5 gate — grounding tests and real provider check where credentials exist; tag milestone.
+- [ ] `todo` Human coach evaluation — run at least 30 positions with and without retrieved notes, produce a review sheet for the owner to mark errors, then report only the returned human counts/results; do not invent labels or scores.
+- [ ] `todo` M5 gate — license/attribution review, grounding tests, 30-position human review, and real provider check where credentials exist; tag only after acceptance.
 
 ## M6 — Extra features
 - [ ] `todo` Opening repertoire — theory departure, line stats, and poor-position reporting from stored analysis.

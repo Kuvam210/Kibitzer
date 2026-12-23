@@ -4,8 +4,15 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 - Fixed-depth Stockfish analysis with persisted per-move evidence, move labels, phase and critical-moment tags, per-side accuracy, and a cached serial worker.
+- Hand-checked default-depth analysis positions and tests for classification boundaries and cached job processing.
+
+### Changed
+- Recorded engine name, version, and search depth with every analysis and included all three in cache matching.
+- Pinned local and CI analysis to the official Stockfish 19 release; CI verifies its archive checksum.
 
 ## [0.1.0] - 2026-12-01
 

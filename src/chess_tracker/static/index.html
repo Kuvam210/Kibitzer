@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Game Insights</title>
+    <link rel="stylesheet" href="/static/dashboard.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="/" aria-label="Game Insights home">Chess Tracker</a>
+        <span class="header-note">Your games, summarized</span>
+      </div>
+    </header>
+    <main class="page-shell">
+      <section class="intro">
+        <p class="eyebrow">Personal dashboard</p>
+        <h1>Game insights</h1>
+        <p class="intro-copy">Patterns from your completed, analyzed games.</p>
+      </section>
+
+      <section class="filter-panel" aria-labelledby="filter-title">
+        <div class="filter-heading">
+          <div>
+            <h2 id="filter-title">Filters</h2>
+            <p>Dates use the selected timezone. Accuracy uses one engine profile at a time.</p>
+          </div>
+          <span id="profile-label" class="profile-label">Loading analysis profile…</span>
+        </div>
+        <form id="filters" class="filters">
+          <label>From date<input name="start_date" type="date" /></label>
+          <label>To date<input name="end_date" type="date" /></label>
+          <label>Platform
+            <select name="platform">
+              <option value="">All platforms</option>
+              <option value="chesscom">Source 1</option>
+              <option value="lichess">Source 2</option>
+            </select>
+          </label>
+          <label>Time control<input name="time_control" type="text" list="time-controls" placeholder="Any" /></label>
+          <datalist id="time-controls"></datalist>
+          <label>Colour
+            <select name="colour">
+              <option value="">Both colours</option>
+              <option value="white">White</option>
+              <option value="black">Black</option>
+            </select>
+          </label>
+          <label class="timezone-field">Timezone<input name="timezone" type="text" placeholder="UTC" autocomplete="off" /></label>
+          <div class="filter-actions">
+            <button class="primary-button" type="submit">Apply filters</button>
+            <button class="quiet-button" id="reset-filters" type="button">Reset</button>
+          </div>
+        </form>
+      </section>
+
+      <p id="error-message" class="error-message" role="alert" hidden></p>
+      <section id="empty-state" class="empty-state" role="status" hidden>
+        <div class="empty-icon" aria-hidden="true">↗</div>
+        <h2 id="empty-title">No analyzed games yet</h2>
+        <p id="empty-copy">Import completed games, then run the analysis worker to see your own results here.</p>
+      </section>
+
+      <section id="dashboard" class="dashboard-grid" aria-live="polite" hidden>
+        <article class="chart-card">
+          <div class="card-heading"><div><h2>Accuracy by phase</h2><p>Average move accuracy</p></div></div>
+          <div class="chart-wrap"><canvas id="phase-chart" aria-label="Accuracy by game phase"></canvas></div>
+          <ul id="phase-details" class="sample-list"></ul>
+        </article>
+        <article class="chart-card">
+          <div class="card-heading"><div><h2>Accuracy by opening</h2><p>Opening names from game records</p></div></div>
+          <div class="chart-wrap"><canvas id="opening-chart" aria-label="Accuracy by opening"></canvas></div>
+          <ul id="opening-details" class="sample-list"></ul>
+        </article>
+        <article class="chart-card">
+          <div class="card-heading"><div><h2>Accuracy by time control</h2><p>Average move accuracy</p></div></div>
+          <div class="chart-wrap"><canvas id="time-control-chart" aria-label="Accuracy by time control"></canvas></div>
+          <ul id="time-control-details" class="sample-list"></ul>
+        </article>
+        <article class="chart-card">
+          <div class="card-heading"><div><h2>Accuracy by local hour</h2><p>Hour of day in your selected timezone</p></div></div>
+          <div class="chart-wrap"><canvas id="hour-chart" aria-label="Accuracy by time of day"></canvas></div>
+          <ul id="hour-details" class="sample-list"></ul>
+        </article>
+        <article class="chart-card">
+          <div class="card-heading"><div><h2>Accuracy by weekday</h2><p>Local weekday in your selected timezone</p></div></div>
+          <div class="chart-wrap"><canvas id="weekday-chart" aria-label="Accuracy by weekday"></canvas></div>
+          <ul id="weekday-details" class="sample-list"></ul>
+        </article>
+        <article class="chart-card">
+          <div class="card-heading"><div><h2>Accuracy by colour</h2><p>White and Black moves</p></div></div>
+          <div class="chart-wrap"><canvas id="colour-chart" aria-label="Accuracy by colour"></canvas></div>
+          <ul id="colour-details" class="sample-list"></ul>
+        </article>
+        <article class="chart-card chart-card-wide">
+          <div class="card-heading"><div><h2>Rating trend</h2><p>Grouped by platform and time control</p></div></div>
+          <div class="chart-wrap rating-chart-wrap"><canvas id="rating-chart" aria-label="Rating trend"></canvas></div>
+          <ul id="rating-details" class="sample-list"></ul>
+        </article>
+      </section>
+      <footer class="page-footer">Only stored game and engine records appear here. No demo statistics are shown.</footer>
+    </main>
+    <script src="/static/vendor/chart.umd.min.js"></script>
+    <script src="/static/dashboard.js"></script>
+  </body>
+</html>

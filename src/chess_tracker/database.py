@@ -61,6 +61,7 @@ def save_games(session: Session, platform: str, username: str, games: list[Parse
                 ),
                 played_date=game.date,
                 utc_time=game.utc_time,
+                played_at_utc=_played_at_utc(game.date, game.utc_time),
                 white=game.white,
                 black=game.black,
                 white_rating=game.white_rating,
@@ -75,6 +76,19 @@ def save_games(session: Session, platform: str, username: str, games: list[Parse
         inserted += 1
     session.flush()
     return inserted
+
+
+def _played_at_utc(date_value: str | None, time_value: str | None) -> datetime | None:
+    """Parse PGN UTC date/time without guessing when either value is missing or invalid."""
+    if not date_value or not time_value:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(f"{date_value.replace('.', '-')}T{time_value}")
+    except ValueError:
+        return None
+    if timestamp.tzinfo is None:
+        return timestamp.replace(tzinfo=UTC)
+    return timestamp.astimezone(UTC)
 
 
 def get_cursor(session: Session, platform: str, username: str) -> datetime | None:

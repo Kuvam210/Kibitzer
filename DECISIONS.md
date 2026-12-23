@@ -1,5 +1,14 @@
 # Decisions
 
+## 2026-12-03 — Defer a sourced, evidence-bound coach knowledge base to M5
+
+- **Context:** The M5 coach may use short chess concept notes to explain terminology, but notes must not become unsupported explanations of why a move was played or why it is good or bad.
+- **Options:** Ingest chess books broadly; rely on model knowledge alone; use only verified openly licensed or public-domain sources and retrieve short notes through motifs detected by project code.
+- **Choice:** Defer all knowledge-base collection and coach implementation until M5. Do not ingest copyrighted books. Candidate source families are Lichess puzzle theme data and opening database, Wikipedia/Wikibooks chess articles, and public-domain classics; each specific source must have its license and attribution requirements verified and recorded here before use. Create one short note per motif/principle, each with source attribution. Coach input will combine engine evaluation before/after and best line, features detected by our own code with python-chess, and only notes retrieved by those detected tags.
+- **Grounding rule:** Engine lines and detected features are the only support for move-specific claims. Notes define terms only. If no feature is detected, explain from engine evidence alone and keep the answer narrower. Do not use a general chess principle as the reason for a move unless the engine line supports it.
+- **Evaluation:** At M5, run at least 30 positions with and without retrieved notes and give the owner a review sheet to mark errors. Report the counts/results the owner returns; do not generate or imply human evaluation results before that review.
+- **Consequences:** The candidate sources are not yet approved for ingestion, and no coach code or note corpus is part of the current milestones. License review and the human evaluation are explicit M5 acceptance work.
+
 ## 2026-12-01 — Use SQLite for the first local version
 
 - **Context:** I need durable game and analysis storage without asking a new user to run a database server.
@@ -37,6 +46,28 @@
 - **Reference:** [Official Stockfish 19 release](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19).
 - **Bumping the pin:** Select an official release, update the CI download tag and SHA-256, update the Windows release/checksum here and in README, then run the full hand-checked suite and record any changed evaluations before committing.
 - **Consequences:** The local executable reports UCI `Stockfish 19`; the old apt-based CI job did not log its UCI ID and its logs were inaccessible, so its exact binary version cannot be recovered. CI and the local test output now expose the UCI ID; both are pinned to version 19 going forward.
+
+## 2026-12-03 — Store UTC game times and use the configured local timezone for analytics
+
+- **Context:** Hour-of-day, weekday, and local-date filters must agree even when a game crosses UTC midnight. Windows also lacks the IANA timezone database used by Python's `zoneinfo`.
+- **Options:** Store only the original PGN strings and group at request time; store a normalized UTC timestamp and convert it for each requested timezone.
+- **Choice:** Add nullable `played_at_utc`, backfill only rows with a valid date and time, and parse future imports into UTC. `USER_TIMEZONE` defaults to UTC; each analytics request can override it. Date-range boundaries are local calendar days converted to UTC.
+- **Consequences:** Invalid or incomplete PGN times remain null rather than guessed. They remain eligible for non-temporal analytics but not date filters, local-hour/weekday groups, or rating trend. The `tzdata` dependency supplies IANA zones on Windows.
+
+## 2026-12-03 — Keep analytics on one completed engine profile
+
+- **Context:** Move accuracy from different engine versions or search depths cannot be combined as if it were measured the same way.
+- **Options:** Mix every completed analysis; require a profile choice; select the newest profile and return it with the response.
+- **Choice:** Select one exact engine name/version/depth profile, most recently completed by default. An API caller can request an older version/depth pair. The dashboard displays the selected profile and each chart reports distinct games and user moves.
+- **Consequences:** A newly analyzed game may appear under the newest profile while older games remain under their previous profile until reanalyzed. Charts never mix those results.
+
+## 2026-12-03 — Use indexed SQLite filters and local Chart.js 4.5.1
+
+- **Context:** The analytics page needs date, platform, time-control, and colour filters plus several small charts, without a frontend build or remote runtime assets.
+- **Options:** Add a frontend framework and bundler; draw every chart manually; use a pinned chart library served from the application.
+- **Choice:** Keep responsive static HTML/CSS/JavaScript and vendor Chart.js 4.5.1's UMD build and MIT license. Add indexes for `played_at_utc`, platform, time control, user colour, their common date-filter pairs, and opening.
+- **Reference:** [Chart.js v4.5.1 release](https://github.com/chartjs/Chart.js/releases/tag/v4.5.1).
+- **Consequences:** No CDN is needed to render the page. The local bundle SHA-256 is `48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a`. A local synthetic 3,000-game/120,000-user-move request took 1.465 seconds; much larger archives may need SQL-side aggregation or pagination.
 
 ## 2026-12-01 — Hold Chess.com automated imports pending permission (superseded)
 
@@ -98,6 +129,6 @@
 - **Choice:** Stockfish is the only move judge. Analyze at `ANALYSIS_DEPTH` (default 16), with one engine thread and serial jobs. For each ply, save the pre-move score and best line, the post-move score, and centipawn loss from the mover's perspective. Label loss `best` (≤10 cp), `good` (≤50), `inaccuracy` (≤100), `mistake` (≤200), or `blunder` (>200). Mark a move critical at ≥100 cp loss. Phase is endgame at ≤14 points of remaining non-pawn material, opening through ply 20 otherwise, and middlegame after that. Side accuracy is the mean of `200 / (1 + exp(0.00368208 × loss_cp))` across that side's moves.
 - **Caching:** Key each completed analysis by game, exact UCI engine name, parsed engine version, and depth. Store source PGN separately and never modify it as analysis evolves.
 - **Consequences:** Repeated worker runs reuse completed records only if engine name, version, and depth all match; changing any produces a new analysis. The accuracy number is a project-defined summary and not an official platform rating. The material phase heuristic and thresholds remain starting rules, not human-calibrated measures.
-- **CI root cause and case replacements:** CI previously installed an unpinned Ubuntu package, while local development used Stockfish 19. The failing `start d4` (10 cp, at the best/good boundary) was replaced with `1.e4 e5 2.Bc4`, safely inside `good`; `1.d4 d5 2.g4` (193 cp, only 8 cp below the mistake/blunder boundary) was replaced with a clear queen-hanging rook move. The unreliable queen-escape position whose score depended on a long forced mate was replaced with `1.f3 e5 2.g4`, allowing the known Fool's Mate in one; it is checked as a mate at default depth 16. Threshold boundary behavior is covered separately by fixed-centipawn pure-function tests, with no engine involved. The exact historical CI engine version is unavailable because the previous test output did not print the UCI ID.
+- **CI root cause and case replacements:** CI previously installed an unpinned Ubuntu package, while local development used Stockfish 19. The failing `start d4` (10 cp, at the best/good boundary) was replaced with `1.e4 e5 2.Bc4`, safely inside `good`; `1.d4 d5 2.g4` (193 cp, only 8 cp below the mistake/blunder boundary) was replaced with a clear queen-hanging rook move. The three unreliable queen-escape tests against bare kings (the first at the original position and the variants with the black king on h8 and a8) depended on long forced mates. They were replaced with Fool's Mate in one after `1.f3 e5 2.g4`, `1.f4 e5 2.g4`, and `1.f3 e6 2.g4`. Each replacement retains a default-depth mate-score assertion, and Stockfish 19 finds mate in one. The separate `1.f3` tactical comparison still checks the depth-2 versus depth-16 label difference. Threshold boundary behavior is covered separately by fixed-centipawn pure-function tests, with no engine involved. The exact historical CI engine version is unavailable because the previous test output did not print the UCI ID.
 - **Default-depth hand-check outcome:** The revised 18 engine-backed positions pass 18/18 on local Stockfish 19 at depth 16. `1.Nf3` at 10 cp and the other classification boundary values are tested directly in the pure classifier test; engine-backed choices avoid threshold-adjacent scores. The Fool's Mate position has a mate in one after the played move and is found by Stockfish at depth 16. The default remains depth 16.
 - **Depth-2 batch scope:** The 100-game depth-2 run was a throughput/cache smoke test only. It is not evidence of analysis quality, and no accuracy figures from it should be quoted.
