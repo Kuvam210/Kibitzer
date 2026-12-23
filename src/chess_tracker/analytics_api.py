@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from chess_tracker import demo_database
 from chess_tracker.analysis import move_accuracy
 from chess_tracker.config import get_settings
 from chess_tracker.database import make_engine
@@ -25,6 +26,19 @@ def get_session() -> Iterator[Session]:
     engine = make_engine(get_settings().database_url)
     try:
         with Session(engine) as session:
+            yield session
+    finally:
+        engine.dispose()
+
+
+def get_demo_session() -> Generator[Session, None, None]:
+    """Read only the marked demo database, without consulting the personal database URL."""
+    if not demo_database.is_demo_database(demo_database.demo_database_path()):
+        raise HTTPException(status_code=503, detail="Run the demo seed command first")
+    engine = make_engine(demo_database.demo_database_url(), allow_demo=True)
+    try:
+        with Session(engine) as session:
+            session.connection().exec_driver_sql("PRAGMA query_only = ON")
             yield session
     finally:
         engine.dispose()

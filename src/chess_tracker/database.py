@@ -9,12 +9,19 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from chess_tracker.demo_database import demo_database_path, is_demo_database, sqlite_path
 from chess_tracker.importers.pgn import ParsedGame
 from chess_tracker.models import ArchiveState, Game, ImportCursor
 
 
-def make_engine(database_url: str) -> Engine:
+def make_engine(database_url: str, *, allow_demo: bool = False) -> Engine:
     """Create an engine and make the parent directory for local SQLite files."""
+    path = sqlite_path(database_url)
+    if allow_demo:
+        if path is None or not is_demo_database(path):
+            raise ValueError("Expected a marked demo database")
+    elif path is not None and (path == demo_database_path().resolve() or is_demo_database(path)):
+        raise ValueError("Cannot use a demo database for real games")
     if database_url.startswith("sqlite:///") and database_url != "sqlite:///:memory:":
         database_path = database_url.removeprefix("sqlite:///")
         if database_path != ":memory:":
