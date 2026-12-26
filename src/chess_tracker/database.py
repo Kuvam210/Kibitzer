@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from sqlalchemy import create_engine, select
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from chess_tracker import demo_database
@@ -15,10 +15,16 @@ from chess_tracker.models import ArchiveState, Game, ImportCursor
 
 def make_engine(database_url: str, *, allow_demo: bool = False) -> Engine:
     """Create an engine and make the parent directory for local SQLite files."""
+    url = make_url(database_url)
     path = demo_database.sqlite_path(database_url)
+    is_file_uri = url.get_backend_name() == "sqlite" and bool(
+        url.database and url.database.startswith("file:") and url.database != "file::memory:"
+    )
     if allow_demo:
         if path is None or not demo_database.is_demo_database(path):
             raise ValueError("Expected a marked demo database")
+    elif is_file_uri:
+        raise ValueError("SQLite file URIs are reserved for the marked demo database")
     elif path is not None and (
         path == demo_database.demo_database_path().resolve() or demo_database.is_demo_database(path)
     ):

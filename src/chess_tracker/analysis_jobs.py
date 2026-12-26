@@ -9,7 +9,12 @@ import chess.engine
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from chess_tracker.analysis import evaluate_game
+from chess_tracker.analysis import (
+    ANALYSIS_SCHEMA_VERSION,
+    DEEP_PASS_EXTRA_DEPTH,
+    evaluate_game,
+    evaluate_mistake_detail,
+)
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
 
 
@@ -22,6 +27,27 @@ def engine_identity(engine: chess.engine.SimpleEngine) -> tuple[str, str]:
     return name, version
 
 
+def _apply_deep_pass(
+    moves: list[MoveAnalysis],
+    engine: chess.engine.SimpleEngine,
+    deep_depth: int,
+) -> None:
+    """Enrich mistakes and blunders with MultiPV 3, longer PVs, and refutation lines."""
+    for move in moves:
+        if move.classification not in {"mistake", "blunder"}:
+            continue
+        detail = evaluate_mistake_detail(
+            move.fen,
+            move.uci,
+            engine,
+            deep_depth,
+        )
+        move.multipv_lines = list(detail.multipv_lines)
+        move.refutation_line_uci = list(detail.refutation_line_uci)
+        move.mate_before = detail.mate_before
+        move.mate_after = detail.mate_after
+
+
 def analyze_game_record(
     session: Session,
     game: Game,
@@ -31,12 +57,13 @@ def analyze_game_record(
     engine_id: str | None = None,
     engine_version: str | None = None,
 ) -> GameAnalysis:
-    """Analyze one stored game or return its completed cached analysis."""
+    """Analyze one stored game or return/upgrade its completed cached analysis."""
     if depth < 1:
         raise ValueError("analysis depth must be positive")
     identity, detected_version = engine_identity(engine)
     identity = engine_id or identity
     version = engine_version or detected_version
+    deep_depth = depth + DEEP_PASS_EXTRA_DEPTH
     analysis = session.scalar(
         select(GameAnalysis).where(
             GameAnalysis.game_id == game.id,
@@ -46,19 +73,29 @@ def analyze_game_record(
         )
     )
     if analysis is not None and analysis.status == "complete":
+        if analysis.schema_version >= ANALYSIS_SCHEMA_VERSION:
+            return analysis
+        # Upgrade existing v1 completed rows in place via pass 2 on mistakes/blunders only.
+        _apply_deep_pass(analysis.moves, engine, deep_depth)
+        analysis.schema_version = ANALYSIS_SCHEMA_VERSION
+        analysis.completed_at = datetime.now(UTC)
+        session.commit()
         return analysis
+
     if analysis is None:
         analysis = GameAnalysis(
             game_id=game.id,
             engine_name=identity,
             engine_version=version,
             depth=depth,
+            schema_version=ANALYSIS_SCHEMA_VERSION,
             status="queued",
         )
         session.add(analysis)
         session.flush()
     else:
         analysis.moves.clear()
+        analysis.schema_version = ANALYSIS_SCHEMA_VERSION
     analysis.status = "running"
     analysis.error = None
     session.commit()
@@ -67,7 +104,7 @@ def analyze_game_record(
         result = evaluate_game(game.raw_pgn, engine, depth)
         analysis.white_accuracy = result.white_accuracy
         analysis.black_accuracy = result.black_accuracy
-        analysis.moves.extend(
+        move_models = [
             MoveAnalysis(
                 ply=move.ply,
                 fen=move.fen,
@@ -81,9 +118,13 @@ def analyze_game_record(
                 classification=move.classification,
                 phase=move.phase,
                 critical=move.critical,
+                mate_before=move.mate_before,
+                mate_after=move.mate_after,
             )
             for move in result.moves
-        )
+        ]
+        _apply_deep_pass(move_models, engine, deep_depth)
+        analysis.moves.extend(move_models)
         analysis.status = "complete"
         analysis.completed_at = datetime.now(UTC)
         session.commit()
@@ -112,7 +153,7 @@ def run_pending_analyses(
     *,
     limit: int | None = None,
 ) -> int:
-    """Process uncached games serially, using one Stockfish process per batch."""
+    """Process uncached or pre-v2 games serially, using one Stockfish process per batch."""
     if depth < 1:
         raise ValueError("analysis depth must be positive")
     # The engine identity is only known after startup; inspect once, then select the queue.
@@ -124,6 +165,7 @@ def run_pending_analyses(
             GameAnalysis.engine_version == version,
             GameAnalysis.depth == depth,
             GameAnalysis.status == "complete",
+            GameAnalysis.schema_version >= ANALYSIS_SCHEMA_VERSION,
         )
         query = select(Game).where(~Game.id.in_(completed_ids)).order_by(Game.id)
         if limit is not None:

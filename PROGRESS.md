@@ -104,3 +104,14 @@
 - Added a seeded `split` (`tune` / `heldout`) column to the label sheet and documented in `docs/PATTERNS.md`, `eval/README.md`, and `LEARNING.md` that thresholds may only be tuned on `tune` while precision/recall are reported on `heldout`.
 - Verified `analysis.py` stores Stockfish's full PV with no truncation and tested `missed_tactic` on 0–3 ply PVs.
 - Verified locally: `ruff check .`, `ruff format --check .`, `mypy`, and `pytest` passed (**97 passed, 5 opt-in live checks skipped**, 88% coverage).
+
+## 2026-12-26 — M4b detector v2 checkpoint
+
+- Confirmed `v0.4.1` is on `main`; continued on `feature/m4b-detector-v2`.
+- Fixed Windows SQLite file-URI parsing and closed the unmarked-URI guard bypass. The demo API now checks required columns and returns 503 with a reseed instruction for old schemas. Ran the demo seed command against the local generated database; it migrated the database and added 0 duplicate demo games.
+- Kept the pin-aware SEE helper. Schema v2 now stores engine output after a deeper pass on mistakes/blunders: the original full best line remains in `best_line_uci`; `multipv_lines` stores three ranked lines capped at 10 plies; `refutation_line_uci` stores the best reply line after the move, capped at 10 plies. `mate_before` and `mate_after` are retained. The deeper pass is depth +2, and cached results include the schema version.
+- Win% is a separate pure helper only. Lichess's documented curve was verified and its source/retrieval date are in `DECISIONS.md`; tests cover known values. No column is stored, and no rule, classifier, threshold, or report uses it.
+- Ran the synthetic puzzle benchmark over the Lichess CC0 export at Stockfish 19 depth 16 (seed `20261226`). It generated 10 synthetic mistakes for each mapped theme: `missed_fork` 6/10 recall, `missed_mate` 10/10, `missed_tactic` 6/10. These figures are synthetic, not real-game accuracy. Aggregate output is in `eval/synthetic_puzzle_benchmark.json`; puzzle rows are not included in the repository.
+- Full local checks: Ruff passed, format check passed, mypy passed, pip-audit reported no known vulnerabilities, pre-commit passed, and pytest passed (**118 passed, 5 skipped**, 81% coverage). Migration tests cover upgrade and downgrade.
+- **Still weak:** the synthetic sample is only 10 cases per theme and cannot validate precision or real-game recall. No rule rewrites were attempted because the required held-out human labels are absent. The configured personal database has 0 games and 0 completed analyses, so real-game mistake fraction and deeper-pass cost are **not measured**.
+- **Needed from owner:** import and analyze personal games for real-game rate/cost measurements; provide the held-out labels before accepting any rule rewrite. M5 remains deferred. Push this feature branch and wait for owner-confirmed green GitHub CI; do not merge or tag.

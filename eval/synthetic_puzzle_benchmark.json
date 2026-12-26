@@ -1,0 +1,26 @@
+{
+  "label": "synthetic, not real-game accuracy",
+  "engine": "Stockfish 19",
+  "depth": 16,
+  "seed": 20261226,
+  "themes": {
+    "missed_fork": {
+      "synthetic_mistakes": 10,
+      "detected": 6,
+      "recall": 0.6,
+      "puzzles_considered": 10
+    },
+    "missed_mate": {
+      "synthetic_mistakes": 10,
+      "detected": 10,
+      "recall": 1.0,
+      "puzzles_considered": 10
+    },
+    "missed_tactic": {
+      "synthetic_mistakes": 10,
+      "detected": 6,
+      "recall": 0.6,
+      "puzzles_considered": 10
+    }
+  }
+}

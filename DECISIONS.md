@@ -120,6 +120,21 @@
 - **Choice:** Use GitHub Actions on every push and pull request, install Stockfish, run Ruff, mypy, pytest, and pip-audit, and link the workflow badge from the README.
 - **Consequences:** The workflow is ready in the repository, but GitHub cannot report a run until the branch is pushed.
 
+## 2026-12-26 — Keep Win% as an isolated derived helper
+
+- **Context:** Detector v2 work included a Win% loss value. It can be derived from the existing before/after centipawn evaluations and has no current query or aggregation consumer.
+- **Options:** Store a Win% loss column; keep a pure conversion helper; remove the calculation.
+- **Choice:** Keep only pure `win_probability` and `win_probability_loss` functions in `win_probability.py`. Do not persist the value or use it in a rule, classification, threshold, or report.
+- **Source:** Lichess, [Accuracy metric](https://lichess.org/page/accuracy), retrieved 2026-12-26. The page documents `Win% = 50 + 50 * (2 / (1 + exp(-0.00368208 * centipawns)) - 1)`. Tests check known values at 0, ±100, 200, and 400 cp. The helper returns the same value normalized to 0–1.
+- **Consequences:** The value stays reproducible from stored centipawn evaluations, and adding a stored column can wait until a concrete query needs it.
+
+## 2026-12-26 — Use Lichess puzzle exports for a transient synthetic benchmark
+
+- **Context:** Detector v2 needs a small tactical benchmark. Puzzle labels describe available tactics, not player mistakes, so each benchmark case will be synthesized by choosing a losing legal move and confirming at least 150 cp loss with pinned Stockfish.
+- **License and attribution:** The Lichess open database page states its exports, including the puzzle CSV, are CC0 and may be modified and redistributed without asking permission. CC0 has no attribution requirement; I will still cite Lichess as the source. Retrieved 2026-12-26: [Lichess open database, puzzle format and license](https://database.lichess.org/#puzzles). Theme names are referenced from [Lichess's puzzle theme list](https://github.com/lichess-org/lila/blob/master/translation/source/puzzleTheme.xml).
+- **Choice:** Sample puzzle rows transiently, apply the opponent setup move, create a non-solution move Stockfish evaluates at least 150 cp worse, and map only fork → `missed_fork`, mate themes → `missed_mate`, and other mapped tactical themes (including `hangingPiece`) → `missed_tactic`. Keep only aggregate benchmark counts; never commit puzzle rows or their downloaded database.
+- **Consequences:** Results measure synthetic mapped-theme recall only. They are not real-game accuracy and cannot justify rule rewrites without the separate held-out human-labeled split.
+
 ## 2026-12-01 — Write an M0/M1 checkpoint before M2
 
 - **Context:** The owner asked for a concise checkpoint before analysis work begins.

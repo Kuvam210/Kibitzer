@@ -1,5 +1,6 @@
 from pathlib import Path
 from sqlite3 import connect
+from urllib.parse import quote
 
 import pytest
 from alembic import command
@@ -107,10 +108,14 @@ def test_make_engine_rejects_reserved_demo_path_and_file_uris(
     seed_demo()
     copy = tmp_path / "copied demo.db"
     copy.write_bytes(demo_path.read_bytes())
+    real_database = tmp_path / "real database.db"
+    with connect(real_database) as connection:
+        connection.execute("CREATE TABLE personal_data (value TEXT)")
     for url in (
         f"sqlite:///file:{demo_path.as_posix()}?uri=true",
         f"sqlite:///{demo_path.as_uri()}?mode=ro&uri=true",
         f"sqlite:///{copy.as_uri()}?uri=true",
+        f"sqlite:///{real_database.as_uri()}?mode=ro&uri=true",
     ):
         with pytest.raises(ValueError, match="demo database"):
             make_engine(url)
@@ -125,13 +130,35 @@ def test_demo_app_returns_503_for_marked_unmigrated_database(demo_path: Path) ->
         assert "seed" in response.json()["detail"].lower()
 
 
+def test_demo_app_returns_503_for_old_schema_and_requests_reseed(
+    demo_path: Path,
+) -> None:
+    demo_database.prepare_demo_database()
+    url = f"sqlite:///{demo_path.as_posix()}"
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", url)
+    config.attributes["allow_demo"] = True
+    command.upgrade(config, "0004_analytics_timestamps_indexes")
+    with TestClient(demo_app) as client:
+        response = client.get("/api/analytics")
+    assert response.status_code == 503
+    assert "re-run the demo seed command" in response.json()["detail"]
+
+
 def test_sqlite_path_handles_file_uris_and_memory(tmp_path: Path) -> None:
     target = (tmp_path / "folder with spaces" / "chess_tracker_demo.db").resolve()
     assert demo_database.sqlite_path("sqlite:///:memory:") is None
     assert demo_database.sqlite_path("sqlite:///file::memory:?uri=true") is None
     assert demo_database.sqlite_path("postgresql://user:pass@localhost/db") is None
     assert demo_database.sqlite_path(f"sqlite:///{target.as_uri()}?mode=ro&uri=true") == target
-    assert demo_database.sqlite_path(f"sqlite:///file:{target.as_posix()}?uri=true") == target
+    encoded_path = quote(target.as_posix(), safe="/:")
+    assert demo_database.sqlite_path(f"sqlite:///file:{encoded_path}?uri=true") == target
+
+
+def test_windows_file_uri_path_is_normalized(tmp_path: Path) -> None:
+    target = (tmp_path / "folder with spaces" / "demo.db").resolve()
+    uri = f"sqlite:///{target.as_uri()}?mode=ro&uri=true"
+    assert demo_database.sqlite_path(uri) == target
 
 
 def test_demo_session_is_read_only(demo_path: Path) -> None:

@@ -1,6 +1,7 @@
 """Database tables for immutable imported games and incremental cursors."""
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -82,6 +83,7 @@ class GameAnalysis(Base):
     engine_name: Mapped[str] = mapped_column(String(100), nullable=False)
     engine_version: Mapped[str] = mapped_column(String(50), nullable=False, default="unknown")
     depth: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
     white_accuracy: Mapped[float | None]
     black_accuracy: Mapped[float | None]
@@ -116,6 +118,10 @@ class MoveAnalysis(Base):
     classification: Mapped[str] = mapped_column(String(20), nullable=False)
     phase: Mapped[str] = mapped_column(String(20), nullable=False)
     critical: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    multipv_lines: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    refutation_line_uci: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    mate_before: Mapped[int | None] = mapped_column(Integer)
+    mate_after: Mapped[int | None] = mapped_column(Integer)
     analysis: Mapped[GameAnalysis] = relationship(back_populates="moves")
 
 

@@ -30,10 +30,14 @@ def sqlite_path(database_url: str) -> Path | None:
         return None
     database = url.database
     if database.startswith("file:"):
+        # SQLAlchemy's SQLite URL parser may leave file:///C:/... as
+        # file:///C:/..., or collapse it to file:/C:/.... Handle both forms.
         parsed = urlsplit(database)
         if parsed.netloc not in {"", "localhost"}:
             return None
         raw_path = unquote(parsed.path)
+        if not raw_path and database.startswith("file:"):
+            raw_path = unquote(database.removeprefix("file:"))
         if not raw_path or raw_path == ":memory:":
             return None
         if (
