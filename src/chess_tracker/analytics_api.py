@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from chess_tracker import demo_database
 from chess_tracker.analysis import move_accuracy
-from chess_tracker.config import get_settings
+from chess_tracker.config import get_settings as get_settings
 from chess_tracker.database import make_engine
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
 

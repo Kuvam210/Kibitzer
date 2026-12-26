@@ -1,0 +1,289 @@
+"""Aggregate weakness tags deterministically for one completed engine profile."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from chess_tracker.analytics_api import _profile, _utc
+from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.weaknesses import (
+    NO_PATTERN_LABEL,
+    PATTERN_LABELS,
+    MoveEvidence,
+    tag_move,
+)
+
+RANKING_LOSS_CAP_CP = 1_000
+MIN_SAMPLE_FOR_SUMMARY = 5
+MAX_EXAMPLES_PER_PATTERN = 5
+
+
+def _capped_loss(loss_cp: int) -> int:
+    return min(max(0, loss_cp), RANKING_LOSS_CAP_CP)
+
+
+def _example_record(game: Game, move: MoveAnalysis, reason: str) -> dict[str, Any]:
+    return {
+        "game_id": game.id,
+        "platform": game.platform,
+        "external_id": game.external_id,
+        "opening": game.opening,
+        "time_control": game.time_control,
+        "user_color": game.user_color,
+        "played_at_utc": _utc(game.played_at_utc).isoformat() if game.played_at_utc else None,
+        "ply": move.ply,
+        "fen": move.fen,
+        "san": move.san,
+        "uci": move.uci,
+        "best_move_uci": move.best_move_uci,
+        "best_line_uci": list(move.best_line_uci),
+        "eval_before_cp": move.eval_before_cp,
+        "eval_after_cp": move.eval_after_cp,
+        "centipawn_loss": move.centipawn_loss,
+        "capped_cp_loss": _capped_loss(move.centipawn_loss),
+        "classification": move.classification,
+        "phase": move.phase,
+        "reason": reason,
+    }
+
+
+def _build_summary(patterns: list[dict[str, Any]], total_mistakes: int) -> str:
+    eligible = [row for row in patterns if not row["low_sample"]]
+    if total_mistakes == 0:
+        return "No mistakes or blunders match the selected filters."
+    if not eligible:
+        return (
+            f"Not enough mistakes per pattern yet to claim a recurring weakness "
+            f"(minimum {MIN_SAMPLE_FOR_SUMMARY} mistakes per pattern; small sample)."
+        )
+    top = eligible[:3]
+    parts = [f"{row['label']} ({row['mistake_count']} mistakes)" for row in top]
+    return (
+        f"Patterns with at least {MIN_SAMPLE_FOR_SUMMARY} mistakes, "
+        f"ranked by capped eval loss: {', '.join(parts)}."
+    )
+
+
+def build_weakness_report(
+    session: Session,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    platform: str | None = None,
+    time_control: str | None = None,
+    colour: str | None = None,
+    timezone_name: str = "UTC",
+    engine_version: str | None = None,
+    depth: int | None = None,
+) -> dict[str, Any]:
+    """Return a ranked weakness report for a single completed engine profile."""
+    user_zone = ZoneInfo(timezone_name)
+    profile = _profile(session, engine_version, depth)
+    filters = {
+        "start_date": start_date.isoformat() if start_date else None,
+        "end_date": end_date.isoformat() if end_date else None,
+        "platform": platform,
+        "time_control": time_control,
+        "colour": colour,
+        "timezone": timezone_name,
+    }
+    untagged_empty: dict[str, Any] = {
+        "label": NO_PATTERN_LABEL,
+        "mistake_count": 0,
+        "game_count": 0,
+        "total_cp_lost": 0,
+        "raw_total_cp_lost": 0,
+        "examples": [],
+    }
+    if profile is None:
+        return {
+            "profile": None,
+            "filters": filters,
+            "empty": True,
+            "ranking_loss_cap_cp": RANKING_LOSS_CAP_CP,
+            "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
+            "total_mistakes": 0,
+            "total_mistake_cp_lost": 0,
+            "raw_total_mistake_cp_lost": 0,
+            "summary": "No completed analysis profile available.",
+            "patterns": [],
+            "untagged": untagged_empty,
+        }
+
+    profile_data = {
+        "engine_name": profile.engine_name,
+        "engine_version": profile.engine_version,
+        "depth": profile.depth,
+    }
+    query = (
+        select(Game, GameAnalysis)
+        .join(GameAnalysis, GameAnalysis.game_id == Game.id)
+        .where(
+            GameAnalysis.status == "complete",
+            GameAnalysis.engine_name == profile.engine_name,
+            GameAnalysis.engine_version == profile.engine_version,
+            GameAnalysis.depth == profile.depth,
+        )
+    )
+    if platform:
+        query = query.where(Game.platform == platform)
+    if time_control:
+        query = query.where(Game.time_control == time_control)
+    if colour:
+        query = query.where(Game.user_color == colour)
+    if start_date:
+        start_utc = datetime.combine(start_date, time.min, tzinfo=user_zone).astimezone(UTC)
+        query = query.where(Game.played_at_utc >= start_utc)
+    if end_date:
+        after_end_utc = datetime.combine(
+            end_date + timedelta(days=1), time.min, tzinfo=user_zone
+        ).astimezone(UTC)
+        query = query.where(Game.played_at_utc < after_end_utc)
+
+    selected = session.execute(query.order_by(Game.played_at_utc, Game.id)).all()
+    if not selected:
+        return {
+            "profile": profile_data,
+            "filters": filters,
+            "empty": True,
+            "ranking_loss_cap_cp": RANKING_LOSS_CAP_CP,
+            "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
+            "total_mistakes": 0,
+            "total_mistake_cp_lost": 0,
+            "raw_total_mistake_cp_lost": 0,
+            "summary": "No analyzed games match the selected filters.",
+            "patterns": [],
+            "untagged": untagged_empty,
+        }
+
+    games = {game.id: game for game, _analysis in selected}
+    analyses = {analysis.id: analysis for _game, analysis in selected}
+    move_query = (
+        select(MoveAnalysis)
+        .where(
+            MoveAnalysis.analysis_id.in_(analyses),
+            MoveAnalysis.classification.in_(("mistake", "blunder")),
+        )
+        .order_by(MoveAnalysis.analysis_id, MoveAnalysis.ply)
+    )
+
+    totals: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {
+            "mistake_count": 0,
+            "game_ids": set(),
+            "total_cp_lost": 0,
+            "raw_total_cp_lost": 0,
+            "examples": [],
+        }
+    )
+    untagged_games: set[int] = set()
+    untagged_count = 0
+    untagged_capped = 0
+    untagged_raw = 0
+    untagged_examples: list[dict[str, Any]] = []
+    total_mistakes = 0
+    total_capped = 0
+    total_raw = 0
+
+    for move in session.scalars(move_query):
+        game = games[analyses[move.analysis_id].game_id]
+        is_white_move = move.ply % 2 == 1
+        if game.user_color == "white" and not is_white_move:
+            continue
+        if game.user_color == "black" and is_white_move:
+            continue
+        if game.user_color not in {"white", "black"}:
+            continue
+
+        evidence = MoveEvidence(
+            fen=move.fen,
+            uci=move.uci,
+            best_move_uci=move.best_move_uci,
+            best_line_uci=tuple(move.best_line_uci or ()),
+            eval_before_cp=move.eval_before_cp,
+            eval_after_cp=move.eval_after_cp,
+            centipawn_loss=move.centipawn_loss,
+            classification=move.classification,
+            phase=move.phase,
+        )
+        capped = _capped_loss(move.centipawn_loss)
+        total_mistakes += 1
+        total_capped += capped
+        total_raw += move.centipawn_loss
+
+        matches = tag_move(evidence)
+        if not matches:
+            untagged_count += 1
+            untagged_games.add(game.id)
+            untagged_capped += capped
+            untagged_raw += move.centipawn_loss
+            untagged_examples.append(_example_record(game, move, NO_PATTERN_LABEL))
+            continue
+
+        for match in matches:
+            bucket = totals[match.pattern]
+            bucket["mistake_count"] += 1
+            bucket["game_ids"].add(game.id)
+            bucket["total_cp_lost"] += capped
+            bucket["raw_total_cp_lost"] += move.centipawn_loss
+            bucket["examples"].append(_example_record(game, move, match.reason))
+
+    def _sort_examples(examples: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sorted(
+            examples,
+            key=lambda item: (
+                -item["capped_cp_loss"],
+                -item["centipawn_loss"],
+                item["game_id"],
+                item["ply"],
+            ),
+        )[:MAX_EXAMPLES_PER_PATTERN]
+
+    patterns: list[dict[str, Any]] = []
+    for pattern, bucket in totals.items():
+        count = bucket["mistake_count"]
+        patterns.append(
+            {
+                "pattern": pattern,
+                "label": PATTERN_LABELS[pattern],
+                "mistake_count": count,
+                "game_count": len(bucket["game_ids"]),
+                "total_cp_lost": bucket["total_cp_lost"],
+                "raw_total_cp_lost": bucket["raw_total_cp_lost"],
+                "mean_cp_lost": round(bucket["total_cp_lost"] / count, 2),
+                "share_of_total_cp_lost": (
+                    round(bucket["total_cp_lost"] / total_capped, 4) if total_capped else 0.0
+                ),
+                "low_sample": count < MIN_SAMPLE_FOR_SUMMARY,
+                "examples": _sort_examples(bucket["examples"]),
+            }
+        )
+    patterns.sort(key=lambda row: (-row["total_cp_lost"], -row["mistake_count"], row["pattern"]))
+
+    untagged = {
+        "label": NO_PATTERN_LABEL,
+        "mistake_count": untagged_count,
+        "game_count": len(untagged_games),
+        "total_cp_lost": untagged_capped,
+        "raw_total_cp_lost": untagged_raw,
+        "examples": _sort_examples(untagged_examples),
+    }
+    return {
+        "profile": profile_data,
+        "filters": filters,
+        "empty": total_mistakes == 0,
+        "ranking_loss_cap_cp": RANKING_LOSS_CAP_CP,
+        "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
+        "total_mistakes": total_mistakes,
+        "total_mistake_cp_lost": total_capped,
+        "raw_total_mistake_cp_lost": total_raw,
+        "summary": _build_summary(patterns, total_mistakes),
+        "patterns": patterns,
+        "untagged": untagged,
+    }
