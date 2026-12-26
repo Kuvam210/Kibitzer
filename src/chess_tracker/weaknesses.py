@@ -6,6 +6,21 @@ from dataclasses import dataclass
 
 import chess
 
+from chess_tracker.thresholds import (
+    ENDGAME_DROPPED_AFTER_CP,
+    ENDGAME_WINNING_BEFORE_CP,
+    EQUAL_TRADE_MIN_LOSS_CP,
+    KING_SAFETY_CHECK_MIN_LOSS_CP,
+    KING_SAFETY_SHIELD_MIN_LOSS_CP,
+    TACTIC_MIN_LOSS_CP,
+)
+from chess_tracker.thresholds import (
+    MATE_THRESHOLD_CP as MATE_THRESHOLD_CP,
+)
+from chess_tracker.thresholds import (
+    MIN_MISTAKE_LOSS_CP as MIN_MISTAKE_LOSS_CP,
+)
+
 MISSED_MATE = "missed_mate"
 MISSED_FORK = "missed_fork"
 HANGING_PIECE = "hanging_piece"
@@ -35,8 +50,6 @@ PIECE_VALUES: dict[chess.PieceType, int] = {
     chess.KING: 100,
 }
 
-MATE_THRESHOLD_CP = 90_000
-MIN_MISTAKE_LOSS_CP = 101
 MAX_PV_PLIES = 6
 
 
@@ -273,7 +286,7 @@ def _check_hanging_piece(
 def _check_missed_tactic(
     board: chess.Board, evidence: MoveEvidence, mover: chess.Color
 ) -> PatternMatch | None:
-    if evidence.centipawn_loss < 150:
+    if evidence.centipawn_loss < TACTIC_MIN_LOSS_CP:
         return None
     pv_source = evidence.best_line_uci or (
         (evidence.best_move_uci,) if evidence.best_move_uci else ()
@@ -318,8 +331,8 @@ def _check_missed_tactic(
 def _check_endgame_conversion(evidence: MoveEvidence) -> PatternMatch | None:
     if (
         evidence.phase == "endgame"
-        and evidence.eval_before_cp >= 200
-        and evidence.eval_after_cp < 100
+        and evidence.eval_before_cp >= ENDGAME_WINNING_BEFORE_CP
+        and evidence.eval_after_cp < ENDGAME_DROPPED_AFTER_CP
     ):
         return PatternMatch(
             ENDGAME_CONVERSION,
@@ -366,8 +379,8 @@ def _check_king_safety(
         best_allows_check = False
 
     if (
-        evidence.centipawn_loss >= 150
-        and evidence.eval_after_cp <= -150
+        evidence.centipawn_loss >= KING_SAFETY_SHIELD_MIN_LOSS_CP
+        and evidence.eval_after_cp <= -KING_SAFETY_SHIELD_MIN_LOSS_CP
         and _is_king_shield_move(board, played, mover)
         and attackers_after >= 2
         and attackers_after >= baseline_attackers
@@ -377,8 +390,8 @@ def _check_king_safety(
             f"king shield/king move exposed king to {attackers_after} attacking pieces",
         )
     if (
-        evidence.centipawn_loss >= 200
-        and evidence.eval_after_cp <= -200
+        evidence.centipawn_loss >= KING_SAFETY_CHECK_MIN_LOSS_CP
+        and evidence.eval_after_cp <= -KING_SAFETY_CHECK_MIN_LOSS_CP
         and _allows_check(after_played)
         and (not best_allows_check or attackers_after > baseline_attackers)
     ):
@@ -412,7 +425,11 @@ def _check_bad_trade(
             BAD_TRADE,
             f"captured value {captured_val} with value {mover_val} piece, allowing recapture",
         )
-    if mover_val == captured_val and evidence.centipawn_loss >= 150 and played != best:
+    if (
+        mover_val == captured_val
+        and evidence.centipawn_loss >= EQUAL_TRADE_MIN_LOSS_CP
+        and played != best
+    ):
         return PatternMatch(
             BAD_TRADE,
             f"equal trade (value {mover_val}) lost {evidence.centipawn_loss} cp",
