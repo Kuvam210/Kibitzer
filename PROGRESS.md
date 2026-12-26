@@ -83,3 +83,14 @@
 - Confirmed via `git fetch --tags` that `feature/m3-dashboard` is merged into `origin/main` via PR #2 (`8db3e4f`) and tagged `v0.3.0`; `feature/m3-demo-mode` remains based on `e4b09c7`.
 - Refreshed `NEEDS_HUMAN.md` (branch protection on `main` is already enabled) and marked the M3 gate `done` in `PLAN.md`.
 - Verified `docs/screenshots/demo-dashboard.png` and `docs/screenshots/demo-mobile.png` display only fictional demo data and the `Demo data` banner, and confirmed `playwright` is absent from `pyproject.toml` and `uv.lock`.
+
+## 2026-12-26 — M4 rule-based weakness detection
+
+- Branched `feature/m4-weakness-detection` from `main` at `v0.3.1` (`cd17478`).
+- Documented all seven weakness patterns, their exact rules, conventions, and known failure modes in `docs/PATTERNS.md`.
+- Test-first: wrote `tests/test_weaknesses.py` (positive + lookalike negative cases for all 7 patterns, multi-label, `"No pattern found"`, and non-mistake skipping) and `tests/test_weakness_report.py` (deterministic ranking, capped mate loss, profile isolation, opponent-move exclusion, low-sample guard, API filters, empty DB, demo isolation, and M9 label sheet generation).
+- Implemented `src/chess_tracker/weaknesses.py`, `src/chess_tracker/weakness_report.py`, `src/chess_tracker/weakness_api.py` (`GET /api/weaknesses`), wired it into `src/chess_tracker/app.py`, and re-exported `get_settings` in `analytics_api.py`.
+- Prepared the empty M9 human-labeling template (`eval/label_sheet.template.csv`, `eval/README.md`) and CLI generator (`src/chess_tracker/label_sheet.py`). No labels or precision/recall numbers were fabricated.
+- Fixed the odd-length PV check in `_check_missed_tactic` so 3-ply winning tactics (like `Nc7+ Kd7 Nxa8`) count when the final square cannot be recaptured.
+- Updated `PLAN.md`, `DECISIONS.md`, and `LEARNING.md`.
+- Verified locally: `ruff check .`, `ruff format --check .`, `mypy`, and `pytest` passed (**94 passed, 5 opt-in live checks skipped**, 88% coverage). Remote GitHub CI has not run yet for `feature/m4-weakness-detection`.

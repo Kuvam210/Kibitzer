@@ -1,5 +1,11 @@
 # What I learned while building this
 
+## Weakness detection (M4)
+
+I kept M4 purely deterministic using `python-chess` and stored Stockfish evidence (`fen`, `uci`, `best_move_uci`, `best_line_uci`, `eval_before_cp`, `eval_after_cp`, `centipawn_loss`, and `phase`). Every rule is documented in `docs/PATTERNS.md` along with its known blind spots. Allowing multiple tags and `"No pattern found"` avoids forcing misleading labels onto quiet positional mistakes.
+
+For ranking, I capped each move's centipawn contribution at `1,000` cp (while still exposing `raw_total_cp_lost`) so a single missed forced mate does not dwarf every other mistake type, and I broke ties deterministically by mistake count and pattern ID. Patterns with fewer than 5 mistakes are marked `low_sample` so small samples are not presented as confirmed weaknesses. I also added an empty M9 labeling template and CLI generator (`eval/label_sheet.template.csv`, `chess_tracker.label_sheet`) so I can hand-label real mistakes without inventing ground-truth labels.
+
 ## Demo dashboard
 
 I use a separate SQLite file and a distinct application ID so the normal database connection can reject demo files, including copies. The demo app opens the marked file with SQLite query-only mode. The seed command checks the marker before writing and inserts only missing fictional games. This keeps screenshots repeatable and protects personal records from the seed workflow.

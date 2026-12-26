@@ -1,5 +1,12 @@
 # Decisions
 
+## 2026-12-26 — Use multi-label rule-based weakness tags and capped evaluation-loss ranking
+
+- **Context:** M4 needs deterministic weakness detection from Stockfish evidence before any LLM coach or ML clustering is considered.
+- **Options:** Single forced label per mistake; multi-label deterministic rules with `"No pattern found"` allowed; ML clustering upfront.
+- **Choice:** Implement seven deterministic `python-chess` + Stockfish rules (`missed_mate`, `missed_fork`, `hanging_piece`, `missed_tactic`, `endgame_conversion`, `king_safety`, `bad_trade`) documented in `docs/PATTERNS.md`. A mistake may match multiple patterns or none (`"No pattern found"`). Rank patterns by `(-total_cp_lost, -mistake_count, pattern)` where each move's loss is capped at `1,000` cp for ranking (with the raw sum also reported), keep every report strictly on one completed `(engine_name, engine_version, depth)` profile, and flag patterns with fewer than `5` mistakes as `low_sample`.
+- **Consequences:** One missed forced mate (`~100,000` cp) cannot bury every other weakness in the ranking. Overlapping totals are documented alongside unique mistake totals. No ML clustering is added yet because M9 human labeling will establish whether the rules need adjustment or help.
+
 ## 2026-12-23 — Keep fictional dashboard data in a separate database
 
 - **Context:** A dashboard preview needs charts before someone imports and analyzes personal games.
