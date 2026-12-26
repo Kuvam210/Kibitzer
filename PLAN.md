@@ -30,7 +30,7 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` Aggregation tests — hand-computable seeded cases cover all requested metrics and filters, engine/depth selection, timezone/day boundaries, sparse and empty data.
 - [x] `done` Analytics API and migration — UTC game timestamps and indexes support the documented filters; benchmark recorded for 3,000 games.
 - [x] `done` Dashboard UI — responsive plain HTML/JS uses local pinned Chart.js and shows sample counts and empty states without sample statistics.
-- [ ] `doing` M3 gate — seeded cases and a real depth-16 analyzed game pass locally; push branch and wait for owner-confirmed green CI before merge or tag.
+- [x] `done` M3 gate — seeded cases and a real depth-16 analyzed game pass locally; M3 merged through PR #2 (`8db3e4f`) and tagged `v0.3.0`.
 
 ## M4 — Weakness detection
 - [ ] `todo` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.

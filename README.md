@@ -96,7 +96,7 @@ uv run python -m chess_tracker.import_cli --platform chesscom --username YOUR_US
 
 For a Chess.com import, I first replace the placeholder `IMPORT_USER_AGENT` in `.env` with a real contact email. The importer reads that value, requests monthly archives serially, uses conditional requests for incremental sync, and ignores unfinished games. It never requests a live game.
 
-I keep raw imported PGNs immutable and store derived evaluations separately. After imports, I run `uv run python -m chess_tracker.worker`; the worker stores each move's fixed-depth evaluation, best line, centipawn loss, classification, phase, critical-moment flag, and per-side game accuracy. `ANALYSIS_DEPTH` defaults to 16 and `STOCKFISH_PATH` selects the engine executable. Re-running the worker skips a game already analyzed with the same engine name and depth. Importing through the CLI stores games in the database configured by `DATABASE_URL`.
+I keep raw imported PGNs immutable and store derived evaluations separately. After imports, I run `uv run python -m chess_tracker.worker`; the worker stores each move's fixed-depth evaluation, best line, centipawn loss, classification, phase, critical-moment flag, and per-side game accuracy. `ANALYSIS_DEPTH` defaults to 16 and `STOCKFISH_PATH` selects the engine executable. Re-running the worker skips a game already analyzed with the same engine name, version, and depth. Importing through the CLI stores games in the database configured by `DATABASE_URL`.
 
 ---
 
