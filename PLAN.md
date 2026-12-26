@@ -35,7 +35,14 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 ## M4 — Weakness detection
 - [x] `done` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.
 - [x] `done` Ranked weakness report — evaluation lost ranking and own-game example positions are returned.
-- [ ] `doing` M4 gate — rule-based tags, report API, `docs/PATTERNS.md`, and M9 label sheet template are ready; push branch and wait for owner-confirmed green CI before merge or tag.
+- [x] `done` M4 gate — merged through PR #5 and tagged `v0.4.1` after hardening.
+
+## M4b — Detector v2
+- [x] `done` Pin-aware SEE helper — shared helper and hand-built tests cover pinned defenders, x-rays, and multi-attacker exchanges.
+- [x] `done` Deeper refutation data — schema v2 stores the existing full best line plus up to 10 plies for three deeper MultiPV lines and the best reply after the played move; cached by engine/version/depth and schema version.
+- [x] `done` Synthetic puzzle benchmark — 10 synthesized mistakes per mapped theme at Stockfish 19 depth 16; the result is labeled synthetic and is not real-game accuracy.
+- [ ] `blocked` First rule rewrites — wait for the owner's held-out labels. No `eval/label_sheet.csv` or human-labeled held-out data exists, so the rewrite acceptance condition cannot be measured.
+- [ ] `blocked` Real-game rate and cost — not measured because the configured personal database contains zero games and zero completed analyses.
 
 ## M5 — LLM coach
 - [ ] `todo` Licensed concept knowledge base — do not ingest copyrighted books; before using any candidate source, verify and record its license and attribution requirements in `DECISIONS.md`. Candidates are Lichess puzzle theme data and opening database, Wikipedia/Wikibooks chess articles, and public-domain classics. Write one short sourced concept note per motif or principle (including forks, pins, skewers, hanging pieces, back-rank mates, passed/isolated pawns, king safety, opposition, and similar concepts). No sources or notes are to be built before M5.
