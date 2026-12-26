@@ -1,5 +1,12 @@
 # Progress log
 
+## 2026-12-27 — Synthetic benchmark and import instructions
+
+- On `chore/benchmark-and-import`, added Wilson 95% intervals and runtime to the transient benchmark output, with unit tests for known intervals and invalid counts.
+- Re-ran from the existing cached Lichess export (no export download), Stockfish 19 depth 16, seed `20261226`: 100 synthetic mistakes per mapped theme, completed in 116.47 seconds. Recall: missed_fork 61/100 (0.61; Wilson 95% 0.5120–0.6998), missed_mate 100/100 (1.00; 0.9630–1.0000), missed_tactic 64/100 (0.64; 0.5424–0.7273). These are **synthetic, not real-game accuracy**.
+- Added exact candidate selection and bias notes to `DECISIONS.md` and `docs/PATTERNS.md`; added existing PowerShell import, worker-loop progress, and label-sheet commands to README. Existing five-game default-depth timing implies roughly 15 minutes for 100 games on this machine; deeper-pass overhead on personal games remains unmeasured.
+- Full tests passed (120 passed, 5 skipped); Ruff, format, mypy, pip-audit, and pre-commit passed. Real-game mistake fraction and deeper-pass cost remain unmeasured until personal games are imported and analyzed.
+
 ## 2026-12-01 — M0 acceptance checks defined
 - Created a milestone checklist from the README roadmap in `PLAN.md`.
 - Acceptance check: each item states a measurable test, command, or result.
