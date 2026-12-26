@@ -32,6 +32,10 @@ def get_session() -> Iterator[Session]:
 
 
 _REQUIRED_DEMO_TABLES = frozenset({"games", "game_analyses", "move_analyses"})
+_REQUIRED_DEMO_COLUMNS = {
+    GameAnalysis.__tablename__: frozenset(GameAnalysis.__table__.columns.keys()),
+    MoveAnalysis.__tablename__: frozenset(MoveAnalysis.__table__.columns.keys()),
+}
 
 
 def get_demo_session() -> Generator[Session, None, None]:
@@ -43,7 +47,18 @@ def get_demo_session() -> Generator[Session, None, None]:
         with Session(engine) as session:
             tables = set(inspect(session.connection()).get_table_names())
             if not _REQUIRED_DEMO_TABLES.issubset(tables):
-                raise HTTPException(status_code=503, detail="Run the demo seed command first")
+                raise HTTPException(
+                    status_code=503,
+                    detail="Demo database is out of date; re-run the demo seed command",
+                )
+            inspector = inspect(session.connection())
+            for table_name, required_columns in _REQUIRED_DEMO_COLUMNS.items():
+                present_columns = {column["name"] for column in inspector.get_columns(table_name)}
+                if not required_columns.issubset(present_columns):
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Demo database is out of date; re-run the demo seed command",
+                    )
             session.connection().exec_driver_sql("PRAGMA query_only = ON")
             yield session
     finally:
