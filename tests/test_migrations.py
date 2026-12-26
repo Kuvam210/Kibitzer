@@ -79,3 +79,53 @@ def test_utc_timestamp_migration_backfills_valid_pgn_date_and_time(tmp_path: Pat
     assert missing_timestamp is None
     assert unknown_timestamp is None
     engine.dispose()
+
+
+def test_analysis_v2_migration_preserves_v1_rows_and_sets_schema_version_1(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "v1-to-v2.db"
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path.as_posix()}")
+    command.upgrade(config, "0004_analytics_timestamps_indexes")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO game_analyses "
+                "(game_id, engine_name, engine_version, depth, status) "
+                "VALUES (1, 'Stockfish 19', '19', 16, 'complete')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO move_analyses "
+                "(analysis_id, ply, fen, san, uci, best_move_uci, best_line_uci, "
+                "eval_before_cp, eval_after_cp, centipawn_loss, classification, phase, critical) "
+                "VALUES (1, 1, 'start', 'e4', 'e2e4', 'e2e4', '[]', 20, 20, 0, 'best', "
+                "'opening', 0)"
+            )
+        )
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        schema_version = connection.scalar(
+            text("SELECT schema_version FROM game_analyses WHERE id = 1")
+        )
+        row = (
+            connection.execute(
+                text(
+                    "SELECT multipv_lines, refutation_line_uci, mate_before, mate_after "
+                    "FROM move_analyses WHERE id = 1"
+                )
+            )
+            .mappings()
+            .one()
+        )
+    assert schema_version == 1
+    assert row["multipv_lines"] == "[]"
+    assert row["refutation_line_uci"] == "[]"
+    assert row["mate_before"] is None
+    assert row["mate_after"] is None
+    command.downgrade(config, "0004_analytics_timestamps_indexes")
+    command.upgrade(config, "head")
+    engine.dispose()
