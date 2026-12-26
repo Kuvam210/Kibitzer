@@ -17,7 +17,12 @@ from chess_tracker.app import app
 from chess_tracker.config import Settings
 from chess_tracker.database import make_engine
 from chess_tracker.demo_app import app as demo_app
-from chess_tracker.label_sheet import LABEL_SHEET_COLUMNS, generate_label_sheet
+from chess_tracker.label_sheet import (
+    LABEL_SHEET_COLUMNS,
+    PROVENANCE_COLUMNS,
+    default_provenance_path,
+    generate_label_sheet,
+)
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
 from chess_tracker.weakness_report import MIN_SAMPLE_FOR_SUMMARY, build_weakness_report
 
@@ -254,6 +259,9 @@ def test_weakness_report_ranks_deterministically_and_isolates_profiles(
         assert by_pattern["bad_trade"]["mistake_count"] == 2
         assert by_pattern["bad_trade"]["game_count"] == 2
         assert by_pattern["bad_trade"]["low_sample"] is (2 < MIN_SAMPLE_FOR_SUMMARY)
+        assert by_pattern["bad_trade"]["rule_counts"] == {"bad_trade:unfavorable_exchange": 2}
+        assert by_pattern["bad_trade"]["examples"][0]["rule"] == "bad_trade:unfavorable_exchange"
+        assert by_pattern["missed_mate"]["rule_counts"] == {"missed_mate:dropped_forced_mate": 1}
         # Depth-8 endgame_conversion blunder (450 cp) must NOT leak into depth-16 total (1000 cp).
         assert by_pattern["endgame_conversion"]["total_cp_lost"] == 1000
         assert by_pattern["endgame_conversion"]["mistake_count"] == 1
@@ -329,6 +337,7 @@ def test_label_sheet_generator_creates_empty_human_label_columns(
 ) -> None:
     _path, url = seeded_db
     output = tmp_path / "label_sheet.csv"
+    prov_output = default_provenance_path(output)
     engine = make_engine(url)
     with Session(engine) as session:
         count = generate_label_sheet(session, output, limit=10, seed=42)
@@ -341,5 +350,32 @@ def test_label_sheet_generator_creates_empty_human_label_columns(
     assert len(rows) == 4
     assert all(row["my_label"] == "" for row in rows)
     assert all(row["notes"] == "" for row in rows)
-    # Must include an untagged row ("No pattern found") when present.
-    assert any(row["assigned_tags"] == "No pattern found" for row in rows)
+    # Blind sheet must never expose assigned tags, rule IDs, or tag reasons.
+    assert "assigned_tags" not in (reader.fieldnames or [])
+    assert "rules" not in (reader.fieldnames or [])
+    assert "tag_reasons" not in (reader.fieldnames or [])
+    # Split column must contain both tune and heldout deterministically for seed 42.
+    splits = [row["split"] for row in rows]
+    assert set(splits) == {"tune", "heldout"}
+    assert splits.count("tune") == 2
+    assert splits.count("heldout") == 2
+
+    # Hidden companion join file holds rule provenance keyed by sample_id.
+    with prov_output.open(encoding="utf-8", newline="") as handle:
+        prov_reader = csv.DictReader(handle)
+        assert prov_reader.fieldnames == list(PROVENANCE_COLUMNS)
+        prov_rows = list(prov_reader)
+    assert [row["sample_id"] for row in prov_rows] == [row["sample_id"] for row in rows]
+    assert any(row["assigned_tags"] == "No pattern found" for row in prov_rows)
+    assert any("bad_trade:unfavorable_exchange" in row["rules"] for row in prov_rows)
+    assert any(row["rules"] == "no_pattern" for row in prov_rows)
+
+    # Same seed produces identical split assignment.
+    output_repeat = tmp_path / "label_sheet_repeat.csv"
+    engine = make_engine(url)
+    with Session(engine) as session:
+        generate_label_sheet(session, output_repeat, limit=10, seed=42)
+    engine.dispose()
+    with output_repeat.open(encoding="utf-8", newline="") as handle:
+        repeat_splits = [row["split"] for row in csv.DictReader(handle)]
+    assert repeat_splits == splits

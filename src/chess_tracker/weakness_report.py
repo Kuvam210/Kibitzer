@@ -28,7 +28,7 @@ def _capped_loss(loss_cp: int) -> int:
     return min(max(0, loss_cp), RANKING_LOSS_CAP_CP)
 
 
-def _example_record(game: Game, move: MoveAnalysis, reason: str) -> dict[str, Any]:
+def _example_record(game: Game, move: MoveAnalysis, rule: str, reason: str) -> dict[str, Any]:
     return {
         "game_id": game.id,
         "platform": game.platform,
@@ -49,6 +49,7 @@ def _example_record(game: Game, move: MoveAnalysis, reason: str) -> dict[str, An
         "capped_cp_loss": _capped_loss(move.centipawn_loss),
         "classification": move.classification,
         "phase": move.phase,
+        "rule": rule,
         "reason": reason,
     }
 
@@ -219,6 +220,7 @@ def build_weakness_report(
             "game_ids": set(),
             "total_cp_lost": 0,
             "raw_total_cp_lost": 0,
+            "rule_counts": defaultdict(int),
             "examples": [],
         }
     )
@@ -265,7 +267,7 @@ def build_weakness_report(
             untagged_games.add(game.id)
             untagged_capped += capped
             untagged_raw += move.centipawn_loss
-            untagged_examples.append(_example_record(game, move, NO_PATTERN_LABEL))
+            untagged_examples.append(_example_record(game, move, "no_pattern", NO_PATTERN_LABEL))
             continue
 
         for match in matches:
@@ -274,7 +276,8 @@ def build_weakness_report(
             bucket["game_ids"].add(game.id)
             bucket["total_cp_lost"] += capped
             bucket["raw_total_cp_lost"] += move.centipawn_loss
-            bucket["examples"].append(_example_record(game, move, match.reason))
+            bucket["rule_counts"][match.rule] += 1
+            bucket["examples"].append(_example_record(game, move, match.rule, match.reason))
 
     def _sort_examples(examples: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return sorted(
@@ -303,6 +306,7 @@ def build_weakness_report(
                     round(bucket["total_cp_lost"] / total_capped, 4) if total_capped else 0.0
                 ),
                 "low_sample": count < MIN_SAMPLE_FOR_SUMMARY,
+                "rule_counts": dict(sorted(bucket["rule_counts"].items())),
                 "examples": _sort_examples(bucket["examples"]),
             }
         )
