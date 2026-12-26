@@ -1,5 +1,9 @@
 # What I learned while building this
 
+## Demo dashboard
+
+I use a separate SQLite file and a distinct application ID so the normal database connection can reject demo files, including copies. The demo app opens the marked file with SQLite query-only mode. The seed command checks the marker before writing and inserts only missing fictional games. This keeps screenshots repeatable and protects personal records from the seed workflow.
+
 ## Project setup
 
 I use `pyproject.toml` to declare runtime and development tools, and `uv.lock` to record exact dependency versions. The Python version file tells local tools and CI to use the same interpreter. I pin Python 3.12 because 3.10 is out of support as of this project start. Companies do this because small version differences can change behavior, and a lockfile makes installs repeatable.

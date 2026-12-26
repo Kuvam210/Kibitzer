@@ -1,5 +1,12 @@
 # Decisions
 
+## 2026-12-23 — Keep fictional dashboard data in a separate database
+
+- **Context:** A dashboard preview needs charts before someone imports and analyzes personal games.
+- **Options:** Add example rows to the personal database, serve hardcoded charts, or use a separate SQLite database through the existing analytics API.
+- **Choice:** Seed a fixed, marked SQLite file under `data/demo` and serve it through a separate read-only app with a visible Demo data banner. The normal database connection rejects marked demo files, including copies. The seed command refuses existing unmarked files and leaves existing demo rows intact.
+- **Consequences:** Screenshots exercise the same charts and aggregation code. The fictional scores and profile are labeled as fixtures and do not represent engine analysis. The demo needs no external account or engine.
+
 ## 2026-12-03 — Defer a sourced, evidence-bound coach knowledge base to M5
 
 - **Context:** The M5 coach may use short chess concept notes to explain terminology, but notes must not become unsupported explanations of why a move was played or why it is good or bad.

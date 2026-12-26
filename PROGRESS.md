@@ -61,3 +61,25 @@
 - **Weak:** The benchmark is one synthetic run, not a capacity guarantee. The API holds selected game rows and aggregate counters in memory, so much larger datasets may need SQL aggregation or pagination. The dashboard is checked through API and static-asset tests; browser rendering and remote CI still need review. Records missing valid date/time cannot appear in hourly, weekday, date-filtered, or rating-trend views.
 - **Needed from owner:** Review `feature/m3-dashboard` and confirm green GitHub Actions before merging or tagging. Set a real contact address in `.env` before the optional live Chess.com check.
 - **Git:** M3 remains on `feature/m3-dashboard`; no merge or tag is made here.
+
+## 2026-12-23 — Isolated dashboard demo
+
+- Added a fictional seed command and a read-only demo dashboard with a visible banner. The normal database connection rejects marked demo files.
+- Verified repeat seeding, isolation, read-only access, and banner behavior in tests. The full suite passed with 72 passed and 5 opt-in live tests skipped. Ruff and mypy passed.
+- Captured and inspected desktop and mobile screenshots from the running demo app using Brave and Playwright. The scores are fictional and have no Stockfish analysis behind them.
+
+## 2026-12-26 — Demo isolation hardening and review
+
+- Audited the demo implementation, database guard, analytics API, and command documentation on `feature/m3-demo-mode`.
+- Fixed `demo_database.sqlite_path()` to normalize SQLite `file:` URIs (including percent-encoded paths and Windows drive letters) so URI-form URLs cannot bypass the demo-database guard.
+- Updated `database.make_engine()` to call `demo_database.demo_database_path()` dynamically (instead of importing it by value) and to create parent directories from the parsed path only when `allow_demo=False`.
+- Updated `get_demo_session()` to open the marked demo database with SQLite `mode=ro&uri=true` (alongside `PRAGMA query_only = ON`) and to return HTTP 503 when required demo tables are missing.
+- Updated `README.md` to match the engine name, version, and depth cache key.
+- Expanded `tests/test_demo_mode.py` to cover reserved-path rejection before file creation, SQLite `file:` URI bypass rejection, unmigrated marked demo DB 503 handling, URI path parsing, read-only enforcement even after `PRAGMA query_only = OFF`, and personal app isolation against `DATABASE_URL`.
+- Verified locally: two `seed_demo` runs added 0 games on the already-seeded local demo DB; `ruff check .`, `ruff format --check .`, `mypy`, and `pytest` passed (**75 passed, 5 opt-in live checks skipped**, 88% coverage). `feature/m3-demo-mode` has no upstream yet, so remote GitHub CI has not run for this branch.
+
+## 2026-12-26 — M3 release confirmed and docs refreshed
+
+- Confirmed via `git fetch --tags` that `feature/m3-dashboard` is merged into `origin/main` via PR #2 (`8db3e4f`) and tagged `v0.3.0`; `feature/m3-demo-mode` remains based on `e4b09c7`.
+- Refreshed `NEEDS_HUMAN.md` (branch protection on `main` is already enabled) and marked the M3 gate `done` in `PLAN.md`.
+- Verified `docs/screenshots/demo-dashboard.png` and `docs/screenshots/demo-mobile.png` display only fictional demo data and the `Demo data` banner, and confirmed `playwright` is absent from `pyproject.toml` and `uv.lock`.

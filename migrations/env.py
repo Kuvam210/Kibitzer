@@ -29,7 +29,7 @@ def run_migrations_online() -> None:
     """Apply migrations to the configured database."""
     database_url = config.get_main_option("sqlalchemy.url")
     assert database_url is not None
-    connectable = make_engine(database_url)
+    connectable = make_engine(database_url, allow_demo=bool(config.attributes.get("allow_demo")))
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
