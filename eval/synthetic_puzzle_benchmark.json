@@ -5,22 +5,35 @@
   "seed": 20261226,
   "themes": {
     "missed_fork": {
-      "synthetic_mistakes": 10,
-      "detected": 6,
-      "recall": 0.6,
-      "puzzles_considered": 10
+      "synthetic_mistakes": 100,
+      "detected": 61,
+      "recall": 0.61,
+      "wilson_95": {
+        "lower": 0.512,
+        "upper": 0.6998
+      },
+      "puzzles_considered": 100
     },
     "missed_mate": {
-      "synthetic_mistakes": 10,
-      "detected": 10,
+      "synthetic_mistakes": 100,
+      "detected": 100,
       "recall": 1.0,
-      "puzzles_considered": 10
+      "wilson_95": {
+        "lower": 0.963,
+        "upper": 1.0
+      },
+      "puzzles_considered": 100
     },
     "missed_tactic": {
-      "synthetic_mistakes": 10,
-      "detected": 6,
-      "recall": 0.6,
-      "puzzles_considered": 10
+      "synthetic_mistakes": 100,
+      "detected": 64,
+      "recall": 0.64,
+      "wilson_95": {
+        "lower": 0.5424,
+        "upper": 0.7273
+      },
+      "puzzles_considered": 100
     }
-  }
+  },
+  "runtime_seconds": 116.47
 }
