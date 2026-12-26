@@ -11,16 +11,22 @@ Every rule is multi-label and non-exhaustive:
 
 ## Shared conventions
 
+- **Shared thresholds module:** All centipawn, mate, and phase cutoffs live in `src/chess_tracker/thresholds.py` and are imported by both `src/chess_tracker/analysis.py` (move classifier) and `src/chess_tracker/weaknesses.py` (tagger). `tests/test_thresholds.py` fails if they diverge.
 - Piece values: pawn = 1, knight = 3, bishop = 3, rook = 5, queen = 9.
-- Forced-mate threshold: `|eval_cp| >= 90_000` (Stockfish mate scores in `analysis.py` use `MATE_SCORE_CP = 100_000`).
+- Forced-mate threshold: `|eval_cp| >= MATE_THRESHOLD_CP` (`90_000`; Stockfish mate scores in `analysis.py` use `MATE_SCORE_CP = 100_000`).
 - **Evaluation-loss ranking:** Patterns are ranked deterministically by `(-total_cp_lost, -mistake_count, pattern)`. Each move's contribution to `total_cp_lost` is capped at **`1_000` cp** (10 pawns) so one missed forced mate (scored near `100_000` cp) does not bury every other weakness in the ranking. The un-capped sum is still reported as `raw_total_cp_lost`.
-- **Overlapping totals:** Because a mistake can carry more than one tag, the sum of `total_cp_lost` across patterns can exceed the total loss across unique mistakes. The report includes `total_mistake_cp_lost` (unique mistakes) and a separate `untagged` summary for `"No pattern found"`.
+- **Unique top-N share:** Because a mistake can carry more than one tag, the sum of `total_cp_lost` across patterns can exceed the total loss across unique mistakes. The API's `top_n_coverage` field and summary sentence compute the share of `total_mistake_cp_lost` covered by **unique mistakes** carrying at least one of the top N tags — never by summing overlapping per-pattern totals.
+- **Per-rule provenance:** Every `PatternMatch` records both its `pattern` and the specific `rule` ID that fired. The API exposes `rule_counts` per pattern and `rule` on each example record. For M9 human labeling, `rule`, `assigned_tags`, and `tag_reasons` are written only to the hidden join file (`eval/label_sheet.provenance.csv`), never to the blind sheet (`eval/label_sheet.csv`).
+- **Stored PV length:** M2 (`analysis.py`) stores the **entire** `pv` returned by Stockfish in `best_line_uci` with no artificial truncation (not capped below 6 plies). When Stockfish itself returns a shorter line (0–3 plies), `missed_tactic` handles each length explicitly without crashing.
+- **Tune / heldout split:** The label sheet assigns every sampled mistake to `split = "tune"` or `split = "heldout"` via a seeded random shuffle (`--seed`, `--tune-fraction`). Thresholds and rules may **only** be tuned on the `tune` split. Reported precision and recall must come from the `heldout` split.
 - **Sample-size guard:** Patterns with fewer than **`5` mistakes** (`MIN_SAMPLE_FOR_SUMMARY = 5`) are flagged `low_sample: true`. The report summary never claims a pattern is a weakness when its sample is below that threshold.
 - **Single engine profile:** Aggregations and example positions come strictly from one completed `(engine_name, engine_version, depth)` profile at a time (most recently completed by default), using only the analyzed player's own moves.
 
 ---
 
 ## 1. `missed_mate` — Missed mate
+
+- **Rule ID:** `missed_mate:dropped_forced_mate`
 
 - **Definition:** The player had a forced checkmate available according to Stockfish before the move and played a move that no longer keeps a forced mate.
 - **Detection rule:**
@@ -31,6 +37,8 @@ Every rule is multi-label and non-exhaustive:
   - Deliberately does **not** tag walking into an opponent's forced mate (that belongs under `king_safety` when it happens).
 
 ## 2. `missed_fork` — Missed fork
+
+- **Rule ID:** `missed_fork:best_move_fork`
 
 - **Definition:** The engine's best move lands a piece on a square that simultaneously attacks two or more high-value or undefended enemy targets, and the player did not play a fork.
 - **Detection rule:**
@@ -47,6 +55,8 @@ Every rule is multi-label and non-exhaustive:
 
 ## 3. `hanging_piece` — Hanging piece
 
+- **Rule IDs:** `hanging_piece:undefended`, `hanging_piece:cheaper_attacker`
+
 - **Definition:** After the player's move, a friendly minor or major piece (`N`, `B`, `R`, `Q`) is left undefended and legally capturable, or legally capturable by a strictly lower-value opponent piece — and the engine's `best_move` did not leave that same piece equally hanging.
 - **Detection rule:**
   - After pushing the played move, check every friendly piece of value `>= 3` (`N/B/R/Q`).
@@ -60,6 +70,8 @@ Every rule is multi-label and non-exhaustive:
   - Avoidable vs unavoidable threats can still blur if `best_move` sacrifices a *different* piece instead.
 
 ## 4. `missed_tactic` — Missed tactic
+
+- **Rule IDs:** `missed_tactic:single_ply_undefended_capture`, `missed_tactic:pv_material_gain`
 
 - **Definition:** The engine's principal variation wins significant material (at least 2 points) that the player missed.
 - **Detection rule:**
@@ -75,6 +87,8 @@ Every rule is multi-label and non-exhaustive:
 
 ## 5. `endgame_conversion` — Endgame conversion failure
 
+- **Rule ID:** `endgame_conversion:winning_to_unclear`
+
 - **Definition:** In a winning endgame, the player throws away a clear advantage down to an unclear, drawn, or losing position.
 - **Detection rule:**
   - `phase == "endgame"` (from `analysis.py`: remaining non-pawn material `<= 14` points after the move).
@@ -87,6 +101,8 @@ Every rule is multi-label and non-exhaustive:
 
 ## 6. `king_safety` — King safety lapse
 
+- **Rule IDs:** `king_safety:signal_A`, `king_safety:signal_B`, `king_safety:signal_C`
+
 - **Definition:** The player's move walks into forced checkmate or seriously weakens their own king position in a non-endgame, giving the opponent immediate king-zone pressure or a punishing check.
 - **Detection rule** (any one of these three signals):
   - **Signal A (allowed mate):** `eval_before_cp > -90_000` and `eval_after_cp <= -90_000`.
@@ -98,6 +114,8 @@ Every rule is multi-label and non-exhaustive:
   - Does not capture endgame mating nets when `phase == "endgame"` (unless Signal A triggers via a forced mate score).
 
 ## 7. `bad_trade` — Bad trade
+
+- **Rule IDs:** `bad_trade:unfavorable_exchange`, `bad_trade:equal_value`
 
 - **Definition:** The player initiates a capture that the opponent can legally recapture, resulting in either losing material on the exchange or suffering a large evaluation drop from an equal-value trade.
 - **Detection rule:**
