@@ -269,6 +269,17 @@ def test_weakness_report_ranks_deterministically_and_isolates_profiles(
         assert (
             "not enough" in report["summary"].lower() or "small sample" in report["summary"].lower()
         )
+        # Overlapping tags must NOT double-count lost evaluation in top_n_coverage.
+        # Unique capped mistake losses: 1000 + 300 + 130 + 250 = 1680.
+        # Naive sum of the top 3 patterns would be 1000 + 1000 + 550 = 2550 (> 100%!).
+        assert report["total_mistake_cp_lost"] == 1680
+        naive_top3 = sum(row["total_cp_lost"] for row in patterns[:3])
+        assert naive_top3 > report["total_mistake_cp_lost"]
+        coverage = report["top_n_coverage"]
+        assert coverage["total_cp_lost"] == 1550
+        assert coverage["total_cp_lost"] <= report["total_mistake_cp_lost"]
+        assert coverage["share_of_total_cp_lost"] == round(1550 / 1680, 4)
+        assert coverage["mistake_count"] == 3
     engine.dispose()
 
 
