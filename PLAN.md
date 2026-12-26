@@ -33,9 +33,9 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` M3 gate — seeded cases and a real depth-16 analyzed game pass locally; M3 merged through PR #2 (`8db3e4f`) and tagged `v0.3.0`.
 
 ## M4 — Weakness detection
-- [ ] `todo` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.
-- [ ] `todo` Ranked weakness report — evaluation lost ranking and own-game example positions are returned.
-- [ ] `todo` M4 gate — real analyzed data report inspected; tag milestone.
+- [x] `done` Rule-based tags — listed tactical/strategic categories have tests and use engine evidence.
+- [x] `done` Ranked weakness report — evaluation lost ranking and own-game example positions are returned.
+- [ ] `doing` M4 gate — rule-based tags, report API, `docs/PATTERNS.md`, and M9 label sheet template are ready; push branch and wait for owner-confirmed green CI before merge or tag.
 
 ## M5 — LLM coach
 - [ ] `todo` Licensed concept knowledge base — do not ingest copyrighted books; before using any candidate source, verify and record its license and attribution requirements in `DECISIONS.md`. Candidates are Lichess puzzle theme data and opening database, Wikipedia/Wikibooks chess articles, and public-domain classics. Write one short sourced concept note per motif or principle (including forks, pins, skewers, hanging pieces, back-rank mates, passed/isolated pawns, king safety, opposition, and similar concepts). No sources or notes are to be built before M5.

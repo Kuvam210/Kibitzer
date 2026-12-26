@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from chess_tracker.analytics_api import get_demo_session, get_session
 from chess_tracker.analytics_api import router as analytics_router
+from chess_tracker.weakness_api import router as weakness_router
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -16,6 +17,7 @@ def create_app(*, demo_mode: bool = False) -> FastAPI:
     """Create the personal dashboard or an isolated, read-only demo dashboard."""
     application = FastAPI(title="Chess Tracker", version="0.0.1")
     application.include_router(analytics_router)
+    application.include_router(weakness_router)
     application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     if demo_mode:
         application.dependency_overrides[get_session] = get_demo_session

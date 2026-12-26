@@ -1,0 +1,334 @@
+"""Tests for weakness ranking, engine-profile isolation, API, and M9 label sheet."""
+
+from __future__ import annotations
+
+import csv
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from chess_tracker import analytics_api
+from chess_tracker.app import app
+from chess_tracker.config import Settings
+from chess_tracker.database import make_engine
+from chess_tracker.demo_app import app as demo_app
+from chess_tracker.label_sheet import LABEL_SHEET_COLUMNS, generate_label_sheet
+from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.weakness_report import MIN_SAMPLE_FOR_SUMMARY, build_weakness_report
+
+
+@pytest.fixture
+def seeded_db(tmp_path: Path) -> tuple[Path, str]:
+    db_path = tmp_path / "weakness.db"
+    url = f"sqlite:///{db_path.as_posix()}"
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", url)
+    command.upgrade(config, "head")
+    engine = make_engine(url)
+    with Session(engine) as session:
+        # Game 1: White (user) plays several depth-16 mistakes + 1 opponent blunder (ignored).
+        g1 = Game(
+            platform="lichess",
+            external_id="g1",
+            username="Hero",
+            raw_pgn='[Result "0-1"]\n\n1. e4 e5 0-1',
+            result="0-1",
+            user_color="white",
+            played_date="2026.11.10",
+            utc_time="12:00:00",
+            played_at_utc=datetime(2026, 11, 10, 12, 0, tzinfo=UTC),
+            white="Hero",
+            black="Villain",
+            white_rating=1500,
+            black_rating=1500,
+            time_control="600+0",
+            opening="Italian Game",
+            moves_san=["e4", "e5"],
+            clocks_seconds=[600.0, 600.0],
+        )
+        # Game 2: Black (user) analyzed at depth 16 and older depth 8.
+        g2 = Game(
+            platform="chesscom",
+            external_id="g2",
+            username="Hero",
+            raw_pgn='[Result "1-0"]\n\n1. e4 e5 1-0',
+            result="1-0",
+            user_color="black",
+            played_date="2026.11.11",
+            utc_time="18:00:00",
+            played_at_utc=datetime(2026, 11, 11, 18, 0, tzinfo=UTC),
+            white="Other",
+            black="Hero",
+            white_rating=1480,
+            black_rating=1510,
+            time_control="300+0",
+            opening="Ruy Lopez",
+            moves_san=["e4", "e5"],
+            clocks_seconds=[300.0, 300.0],
+        )
+        session.add_all([g1, g2])
+        session.flush()
+
+        # Depth 16 profile (most recent).
+        a1 = GameAnalysis(
+            game_id=g1.id,
+            engine_name="Stockfish 19",
+            engine_version="19",
+            depth=16,
+            status="complete",
+            white_accuracy=70.0,
+            black_accuracy=80.0,
+            completed_at=datetime(2026, 11, 12, 10, 0, tzinfo=UTC),
+        )
+        a2 = GameAnalysis(
+            game_id=g2.id,
+            engine_name="Stockfish 19",
+            engine_version="19",
+            depth=16,
+            status="complete",
+            white_accuracy=85.0,
+            black_accuracy=75.0,
+            completed_at=datetime(2026, 11, 12, 11, 0, tzinfo=UTC),
+        )
+        # Older depth 8 profile (must NEVER be mixed with depth 16).
+        a1_old = GameAnalysis(
+            game_id=g1.id,
+            engine_name="Stockfish 19",
+            engine_version="19",
+            depth=8,
+            status="complete",
+            white_accuracy=60.0,
+            black_accuracy=80.0,
+            completed_at=datetime(2026, 11, 11, 9, 0, tzinfo=UTC),
+        )
+        session.add_all([a1, a2, a1_old])
+        session.flush()
+
+        session.add_all(
+            [
+                # White (user) misses mate in 1 -> missed_mate (raw loss 99999, capped 1000).
+                MoveAnalysis(
+                    analysis_id=a1.id,
+                    ply=1,
+                    fen="6k1/5ppp/8/8/8/8/P4QPP/6K1 w - - 0 1",
+                    san="a3",
+                    uci="a2a3",
+                    best_move_uci="f2e2",
+                    best_line_uci=["f2e2"],
+                    eval_before_cp=99_999,
+                    eval_after_cp=0,
+                    centipawn_loss=99_999,
+                    classification="blunder",
+                    phase="endgame",
+                    critical=True,
+                ),
+                # Black (opponent!) hangs piece -> must NOT appear in user's report.
+                MoveAnalysis(
+                    analysis_id=a1.id,
+                    ply=2,
+                    fen="4k3/8/6p1/8/3n4/8/8/4K3 b - - 0 1",
+                    san="Nf5",
+                    uci="d4f5",
+                    best_move_uci="e8e7",
+                    best_line_uci=["e8e7"],
+                    eval_before_cp=300,
+                    eval_after_cp=-200,
+                    centipawn_loss=500,
+                    classification="blunder",
+                    phase="endgame",
+                    critical=True,
+                ),
+                # White (user) bad trade (5 for 3, loss 300).
+                MoveAnalysis(
+                    analysis_id=a1.id,
+                    ply=3,
+                    fen="4k3/8/4p3/3n4/8/8/8/3R2K1 w - - 0 1",
+                    san="Rxd5",
+                    uci="d1d5",
+                    best_move_uci="g1g2",
+                    best_line_uci=["g1g2"],
+                    eval_before_cp=100,
+                    eval_after_cp=-200,
+                    centipawn_loss=300,
+                    classification="blunder",
+                    phase="endgame",
+                    critical=True,
+                ),
+                # White (user) quiet mistake -> No pattern found (loss 130).
+                MoveAnalysis(
+                    analysis_id=a1.id,
+                    ply=5,
+                    fen="r1b2rk1/pppp1ppp/2n5/8/8/5N2/PPPP1PPP/R1B2RK1 w - - 0 1",
+                    san="b3",
+                    uci="b2b3",
+                    best_move_uci="d2d4",
+                    best_line_uci=["d2d4"],
+                    eval_before_cp=50,
+                    eval_after_cp=-80,
+                    centipawn_loss=130,
+                    classification="mistake",
+                    phase="middlegame",
+                    critical=True,
+                ),
+                # Black (user) in game 2: bad trade (loss 250) -> ranks bad_trade total 550.
+                MoveAnalysis(
+                    analysis_id=a2.id,
+                    ply=2,
+                    fen="3r2k1/8/8/3N4/4P3/8/8/4K3 b - - 0 1",
+                    san="Rxd5",
+                    uci="d8d5",
+                    best_move_uci="g8f8",
+                    best_line_uci=["g8f8"],
+                    eval_before_cp=100,
+                    eval_after_cp=-150,
+                    centipawn_loss=250,
+                    classification="blunder",
+                    phase="endgame",
+                    critical=True,
+                ),
+                # Depth-8 only move (must NOT leak into depth-16 report).
+                MoveAnalysis(
+                    analysis_id=a1_old.id,
+                    ply=1,
+                    fen="4k3/4p3/4K3/4P3/8/8/8/8 w - - 0 1",
+                    san="Kf5",
+                    uci="e6f5",
+                    best_move_uci="e6d5",
+                    best_line_uci=["e6d5"],
+                    eval_before_cp=450,
+                    eval_after_cp=0,
+                    centipawn_loss=450,
+                    classification="blunder",
+                    phase="endgame",
+                    critical=True,
+                ),
+            ]
+        )
+        session.commit()
+    engine.dispose()
+    return db_path, url
+
+
+def test_weakness_report_ranks_deterministically_and_isolates_profiles(
+    seeded_db: tuple[Path, str],
+) -> None:
+    _path, url = seeded_db
+    engine = make_engine(url)
+    with Session(engine) as session:
+        report = build_weakness_report(session)
+        assert report["profile"] == {
+            "engine_name": "Stockfish 19",
+            "engine_version": "19",
+            "depth": 16,
+        }
+        assert report["empty"] is False
+        assert report["total_mistakes"] == 4
+        assert report["untagged"]["label"] == "No pattern found"
+        assert report["untagged"]["mistake_count"] == 1
+        assert report["untagged"]["total_cp_lost"] == 130
+
+        # Deterministic ranking by (-capped total_cp_lost, -mistake_count, pattern):
+        # Multi-label means:
+        # - missed_mate move (capped 1000, raw 99999) matches missed_mate + endgame_conversion
+        # - bad_trade moves (300 + 250 = 550) match bad_trade + hanging_piece
+        # Tie-breaker on pattern name orders endgame_conversion < missed_mate
+        # and bad_trade < hanging_piece.
+        patterns = report["patterns"]
+        assert [row["pattern"] for row in patterns] == [
+            "endgame_conversion",
+            "missed_mate",
+            "bad_trade",
+            "hanging_piece",
+        ]
+        by_pattern = {row["pattern"]: row for row in patterns}
+        assert by_pattern["missed_mate"]["total_cp_lost"] == 1000
+        assert by_pattern["missed_mate"]["raw_total_cp_lost"] == 99_999
+        assert by_pattern["missed_mate"]["mistake_count"] == 1
+        assert by_pattern["missed_mate"]["low_sample"] is True
+        assert by_pattern["bad_trade"]["total_cp_lost"] == 550
+        assert by_pattern["bad_trade"]["mistake_count"] == 2
+        assert by_pattern["bad_trade"]["game_count"] == 2
+        assert by_pattern["bad_trade"]["low_sample"] is (2 < MIN_SAMPLE_FOR_SUMMARY)
+        # Depth-8 endgame_conversion blunder (450 cp) must NOT leak into depth-16 total (1000 cp).
+        assert by_pattern["endgame_conversion"]["total_cp_lost"] == 1000
+        assert by_pattern["endgame_conversion"]["mistake_count"] == 1
+        # Opponent blunder must NOT appear in examples.
+        for row in patterns:
+            for example in row["examples"]:
+                assert example["san"] != "Nf5"
+        # Requesting depth 8 explicitly returns only depth 8.
+        old_report = build_weakness_report(session, engine_version="19", depth=8)
+        assert old_report["profile"]["depth"] == 8
+        assert [row["pattern"] for row in old_report["patterns"]] == ["endgame_conversion"]
+        # Summary refuses to claim weaknesses from tiny samples.
+        assert (
+            "not enough" in report["summary"].lower() or "small sample" in report["summary"].lower()
+        )
+    engine.dispose()
+
+
+def test_weakness_api_supports_filters_and_empty_database(
+    seeded_db: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _path, url = seeded_db
+    monkeypatch.setattr(analytics_api, "get_settings", lambda: Settings(database_url=url))
+    with TestClient(app) as client:
+        response = client.get("/api/weaknesses", params={"platform": "chesscom"})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["total_mistakes"] == 1
+        assert [row["pattern"] for row in data["patterns"]] == ["bad_trade", "hanging_piece"]
+
+        bad = client.get("/api/weaknesses", params={"engine_version": "19"})
+        assert bad.status_code == 422
+
+    # Empty personal database returns clean empty payload with no invented stats.
+    empty_url = f"sqlite:///{(tmp_path / 'empty.db').as_posix()}"
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", empty_url)
+    command.upgrade(config, "head")
+    monkeypatch.setattr(analytics_api, "get_settings", lambda: Settings(database_url=empty_url))
+    with TestClient(app) as client:
+        empty = client.get("/api/weaknesses")
+        assert empty.status_code == 200
+        assert empty.json()["empty"] is True
+        assert empty.json()["patterns"] == []
+
+
+def test_weakness_api_on_demo_app_stays_isolated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ensure demo_app does not touch DATABASE_URL.
+    missing_url = f"sqlite:///{(tmp_path / 'does_not_exist.db').as_posix()}"
+    monkeypatch.setattr(analytics_api, "get_settings", lambda: Settings(database_url=missing_url))
+    with TestClient(demo_app) as client:
+        resp = client.get("/api/weaknesses")
+        # Either 200 from seeded demo or 503 if unseeded — never touches missing_url.
+        assert resp.status_code in {200, 503}
+    assert not (tmp_path / "does_not_exist.db").exists()
+
+
+def test_label_sheet_generator_creates_empty_human_label_columns(
+    seeded_db: tuple[Path, str], tmp_path: Path
+) -> None:
+    _path, url = seeded_db
+    output = tmp_path / "label_sheet.csv"
+    engine = make_engine(url)
+    with Session(engine) as session:
+        count = generate_label_sheet(session, output, limit=10, seed=42)
+    engine.dispose()
+    assert count == 4
+    with output.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        assert reader.fieldnames == list(LABEL_SHEET_COLUMNS)
+        rows = list(reader)
+    assert len(rows) == 4
+    assert all(row["my_label"] == "" for row in rows)
+    assert all(row["notes"] == "" for row in rows)
+    # Must include an untagged row ("No pattern found") when present.
+    assert any(row["assigned_tags"] == "No pattern found" for row in rows)
