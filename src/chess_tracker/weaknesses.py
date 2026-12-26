@@ -6,6 +6,21 @@ from dataclasses import dataclass
 
 import chess
 
+from chess_tracker.thresholds import (
+    ENDGAME_DROPPED_AFTER_CP,
+    ENDGAME_WINNING_BEFORE_CP,
+    EQUAL_TRADE_MIN_LOSS_CP,
+    KING_SAFETY_CHECK_MIN_LOSS_CP,
+    KING_SAFETY_SHIELD_MIN_LOSS_CP,
+    TACTIC_MIN_LOSS_CP,
+)
+from chess_tracker.thresholds import (
+    MATE_THRESHOLD_CP as MATE_THRESHOLD_CP,
+)
+from chess_tracker.thresholds import (
+    MIN_MISTAKE_LOSS_CP as MIN_MISTAKE_LOSS_CP,
+)
+
 MISSED_MATE = "missed_mate"
 MISSED_FORK = "missed_fork"
 HANGING_PIECE = "hanging_piece"
@@ -35,8 +50,6 @@ PIECE_VALUES: dict[chess.PieceType, int] = {
     chess.KING: 100,
 }
 
-MATE_THRESHOLD_CP = 90_000
-MIN_MISTAKE_LOSS_CP = 101
 MAX_PV_PLIES = 6
 
 
@@ -57,9 +70,10 @@ class MoveEvidence:
 
 @dataclass(frozen=True)
 class PatternMatch:
-    """One deterministic pattern tag with its short evidence-based reason."""
+    """One deterministic pattern tag with its firing rule ID and evidence reason."""
 
     pattern: str
+    rule: str
     reason: str
 
 
@@ -163,13 +177,14 @@ def _hanging_squares(
         if not defended:
             hanging[sq] = (
                 piece.piece_type,
-                f"undefended {piece.symbol().upper()} on {chess.square_name(sq)}",
+                f"hanging_piece:undefended|{piece.symbol().upper()} on {chess.square_name(sq)} "
+                "undefended",
             )
         elif cheaper_attacker:
             hanging[sq] = (
                 piece.piece_type,
-                f"{piece.symbol().upper()} on {chess.square_name(sq)} "
-                "attacked by lower-value piece",
+                f"hanging_piece:cheaper_attacker|{piece.symbol().upper()} on "
+                f"{chess.square_name(sq)} attacked by lower-value piece",
             )
     return hanging
 
@@ -220,6 +235,7 @@ def _check_missed_mate(evidence: MoveEvidence) -> PatternMatch | None:
     if evidence.eval_before_cp >= MATE_THRESHOLD_CP and evidence.eval_after_cp < MATE_THRESHOLD_CP:
         return PatternMatch(
             MISSED_MATE,
+            "missed_mate:dropped_forced_mate",
             f"forced mate dropped ({evidence.eval_before_cp} to {evidence.eval_after_cp} cp)",
         )
     return None
@@ -242,6 +258,7 @@ def _check_missed_fork(
         return None
     return PatternMatch(
         MISSED_FORK,
+        "missed_fork:best_move_fork",
         f"best move {best.uci()} forks {', '.join(best_targets)}",
     )
 
@@ -267,13 +284,14 @@ def _check_hanging_piece(
     ]
     if not new_hanging:
         return None
-    return PatternMatch(HANGING_PIECE, new_hanging[0])
+    rule_id, reason = new_hanging[0].split("|", 1)
+    return PatternMatch(HANGING_PIECE, rule_id, reason)
 
 
 def _check_missed_tactic(
     board: chess.Board, evidence: MoveEvidence, mover: chess.Color
 ) -> PatternMatch | None:
-    if evidence.centipawn_loss < 150:
+    if evidence.centipawn_loss < TACTIC_MIN_LOSS_CP:
         return None
     pv_source = evidence.best_line_uci or (
         (evidence.best_move_uci,) if evidence.best_move_uci else ()
@@ -292,6 +310,7 @@ def _check_missed_tactic(
             return None
         return PatternMatch(
             MISSED_TACTIC,
+            "missed_tactic:single_ply_undefended_capture",
             f"best move {only_move.uci()} wins undefended material (+{captured})",
         )
 
@@ -311,6 +330,7 @@ def _check_missed_tactic(
         return None
     return PatternMatch(
         MISSED_TACTIC,
+        "missed_tactic:pv_material_gain",
         f"engine PV {' '.join(m.uci() for m in pv_moves)} gains +{gain} material",
     )
 
@@ -318,11 +338,12 @@ def _check_missed_tactic(
 def _check_endgame_conversion(evidence: MoveEvidence) -> PatternMatch | None:
     if (
         evidence.phase == "endgame"
-        and evidence.eval_before_cp >= 200
-        and evidence.eval_after_cp < 100
+        and evidence.eval_before_cp >= ENDGAME_WINNING_BEFORE_CP
+        and evidence.eval_after_cp < ENDGAME_DROPPED_AFTER_CP
     ):
         return PatternMatch(
             ENDGAME_CONVERSION,
+            "endgame_conversion:winning_to_unclear",
             f"winning endgame dropped from {evidence.eval_before_cp} to "
             f"{evidence.eval_after_cp} cp",
         )
@@ -349,6 +370,7 @@ def _check_king_safety(
     ):
         return PatternMatch(
             KING_SAFETY,
+            "king_safety:signal_A",
             f"walked into forced mate ({evidence.eval_after_cp} cp)",
         )
     if evidence.phase == "endgame":
@@ -366,24 +388,26 @@ def _check_king_safety(
         best_allows_check = False
 
     if (
-        evidence.centipawn_loss >= 150
-        and evidence.eval_after_cp <= -150
+        evidence.centipawn_loss >= KING_SAFETY_SHIELD_MIN_LOSS_CP
+        and evidence.eval_after_cp <= -KING_SAFETY_SHIELD_MIN_LOSS_CP
         and _is_king_shield_move(board, played, mover)
         and attackers_after >= 2
         and attackers_after >= baseline_attackers
     ):
         return PatternMatch(
             KING_SAFETY,
+            "king_safety:signal_B",
             f"king shield/king move exposed king to {attackers_after} attacking pieces",
         )
     if (
-        evidence.centipawn_loss >= 200
-        and evidence.eval_after_cp <= -200
+        evidence.centipawn_loss >= KING_SAFETY_CHECK_MIN_LOSS_CP
+        and evidence.eval_after_cp <= -KING_SAFETY_CHECK_MIN_LOSS_CP
         and _allows_check(after_played)
         and (not best_allows_check or attackers_after > baseline_attackers)
     ):
         return PatternMatch(
             KING_SAFETY,
+            "king_safety:signal_C",
             f"allowed check with {attackers_after} pieces attacking the king zone",
         )
     return None
@@ -410,11 +434,17 @@ def _check_bad_trade(
     if mover_val > captured_val:
         return PatternMatch(
             BAD_TRADE,
+            "bad_trade:unfavorable_exchange",
             f"captured value {captured_val} with value {mover_val} piece, allowing recapture",
         )
-    if mover_val == captured_val and evidence.centipawn_loss >= 150 and played != best:
+    if (
+        mover_val == captured_val
+        and evidence.centipawn_loss >= EQUAL_TRADE_MIN_LOSS_CP
+        and played != best
+    ):
         return PatternMatch(
             BAD_TRADE,
+            "bad_trade:equal_value",
             f"equal trade (value {mover_val}) lost {evidence.centipawn_loss} cp",
         )
     return None

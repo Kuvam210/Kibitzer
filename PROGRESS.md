@@ -94,3 +94,13 @@
 - Fixed the odd-length PV check in `_check_missed_tactic` so 3-ply winning tactics (like `Nc7+ Kd7 Nxa8`) count when the final square cannot be recaptured.
 - Updated `PLAN.md`, `DECISIONS.md`, and `LEARNING.md`.
 - Verified locally: `ruff check .`, `ruff format --check .`, `mypy`, and `pytest` passed (**94 passed, 5 opt-in live checks skipped**, 88% coverage). Remote GitHub CI has not run yet for `feature/m4-weakness-detection`.
+
+## 2026-12-26 — M4 hardening (`chore/m4-hardening`)
+
+- Confirmed M4 merged via PR #4 (`9d54e91`) and tagged `v0.4.0`.
+- Centralized shared centipawn, mate, and phase cutoffs in `src/chess_tracker/thresholds.py` imported by both `analysis.py` and `weaknesses.py`, with `tests/test_thresholds.py` checking alignment.
+- Fixed `weakness_report.py` (`top_n_coverage`) to compute the top-N evaluation-loss share over unique mistakes rather than summing overlapping per-pattern totals.
+- Added `rule` provenance IDs on `PatternMatch`, exposed `rule_counts` and `rule` in `/api/weaknesses`, and moved `assigned_tags`, `rules`, and `tag_reasons` into a companion hidden join file (`eval/label_sheet.provenance.csv`) separate from the blind label sheet (`eval/label_sheet.csv`).
+- Added a seeded `split` (`tune` / `heldout`) column to the label sheet and documented in `docs/PATTERNS.md`, `eval/README.md`, and `LEARNING.md` that thresholds may only be tuned on `tune` while precision/recall are reported on `heldout`.
+- Verified `analysis.py` stores Stockfish's full PV with no truncation and tested `missed_tactic` on 0–3 ply PVs.
+- Verified locally: `ruff check .`, `ruff format --check .`, `mypy`, and `pytest` passed (**97 passed, 5 opt-in live checks skipped**, 88% coverage).

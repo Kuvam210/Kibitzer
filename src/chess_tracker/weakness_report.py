@@ -28,7 +28,7 @@ def _capped_loss(loss_cp: int) -> int:
     return min(max(0, loss_cp), RANKING_LOSS_CAP_CP)
 
 
-def _example_record(game: Game, move: MoveAnalysis, reason: str) -> dict[str, Any]:
+def _example_record(game: Game, move: MoveAnalysis, rule: str, reason: str) -> dict[str, Any]:
     return {
         "game_id": game.id,
         "platform": game.platform,
@@ -49,11 +49,36 @@ def _example_record(game: Game, move: MoveAnalysis, reason: str) -> dict[str, An
         "capped_cp_loss": _capped_loss(move.centipawn_loss),
         "classification": move.classification,
         "phase": move.phase,
+        "rule": rule,
         "reason": reason,
     }
 
 
-def _build_summary(patterns: list[dict[str, Any]], total_mistakes: int) -> str:
+def _top_n_unique_coverage(
+    mistake_records: list[tuple[int, set[str]]],
+    ranked_patterns: list[dict[str, Any]],
+    total_capped: int,
+    n: int = 3,
+) -> dict[str, Any]:
+    """Compute share of unique mistake loss covered by at least one of the top N tags."""
+    top_patterns = [row["pattern"] for row in ranked_patterns[:n]]
+    top_set = set(top_patterns)
+    covered_loss = sum(capped for capped, tags in mistake_records if tags & top_set)
+    covered_mistakes = sum(1 for _capped, tags in mistake_records if tags & top_set)
+    return {
+        "n": len(top_patterns),
+        "patterns": top_patterns,
+        "mistake_count": covered_mistakes,
+        "total_cp_lost": covered_loss,
+        "share_of_total_cp_lost": round(covered_loss / total_capped, 4) if total_capped else 0.0,
+    }
+
+
+def _build_summary(
+    patterns: list[dict[str, Any]],
+    total_mistakes: int,
+    top_coverage: dict[str, Any],
+) -> str:
     eligible = [row for row in patterns if not row["low_sample"]]
     if total_mistakes == 0:
         return "No mistakes or blunders match the selected filters."
@@ -64,9 +89,11 @@ def _build_summary(patterns: list[dict[str, Any]], total_mistakes: int) -> str:
         )
     top = eligible[:3]
     parts = [f"{row['label']} ({row['mistake_count']} mistakes)" for row in top]
+    pct = round(top_coverage["share_of_total_cp_lost"] * 100, 1)
     return (
-        f"Patterns with at least {MIN_SAMPLE_FOR_SUMMARY} mistakes, "
-        f"ranked by capped eval loss: {', '.join(parts)}."
+        f"Top {top_coverage['n']} patterns with at least {MIN_SAMPLE_FOR_SUMMARY} mistakes "
+        f"account for {pct}% of capped lost evaluation across unique mistakes: "
+        f"{', '.join(parts)}."
     )
 
 
@@ -111,6 +138,13 @@ def build_weakness_report(
             "total_mistakes": 0,
             "total_mistake_cp_lost": 0,
             "raw_total_mistake_cp_lost": 0,
+            "top_n_coverage": {
+                "n": 0,
+                "patterns": [],
+                "mistake_count": 0,
+                "total_cp_lost": 0,
+                "share_of_total_cp_lost": 0.0,
+            },
             "summary": "No completed analysis profile available.",
             "patterns": [],
             "untagged": untagged_empty,
@@ -157,6 +191,13 @@ def build_weakness_report(
             "total_mistakes": 0,
             "total_mistake_cp_lost": 0,
             "raw_total_mistake_cp_lost": 0,
+            "top_n_coverage": {
+                "n": 0,
+                "patterns": [],
+                "mistake_count": 0,
+                "total_cp_lost": 0,
+                "share_of_total_cp_lost": 0.0,
+            },
             "summary": "No analyzed games match the selected filters.",
             "patterns": [],
             "untagged": untagged_empty,
@@ -179,6 +220,7 @@ def build_weakness_report(
             "game_ids": set(),
             "total_cp_lost": 0,
             "raw_total_cp_lost": 0,
+            "rule_counts": defaultdict(int),
             "examples": [],
         }
     )
@@ -190,6 +232,7 @@ def build_weakness_report(
     total_mistakes = 0
     total_capped = 0
     total_raw = 0
+    mistake_records: list[tuple[int, set[str]]] = []
 
     for move in session.scalars(move_query):
         game = games[analyses[move.analysis_id].game_id]
@@ -218,12 +261,13 @@ def build_weakness_report(
         total_raw += move.centipawn_loss
 
         matches = tag_move(evidence)
+        mistake_records.append((capped, {match.pattern for match in matches}))
         if not matches:
             untagged_count += 1
             untagged_games.add(game.id)
             untagged_capped += capped
             untagged_raw += move.centipawn_loss
-            untagged_examples.append(_example_record(game, move, NO_PATTERN_LABEL))
+            untagged_examples.append(_example_record(game, move, "no_pattern", NO_PATTERN_LABEL))
             continue
 
         for match in matches:
@@ -232,7 +276,8 @@ def build_weakness_report(
             bucket["game_ids"].add(game.id)
             bucket["total_cp_lost"] += capped
             bucket["raw_total_cp_lost"] += move.centipawn_loss
-            bucket["examples"].append(_example_record(game, move, match.reason))
+            bucket["rule_counts"][match.rule] += 1
+            bucket["examples"].append(_example_record(game, move, match.rule, match.reason))
 
     def _sort_examples(examples: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return sorted(
@@ -261,11 +306,19 @@ def build_weakness_report(
                     round(bucket["total_cp_lost"] / total_capped, 4) if total_capped else 0.0
                 ),
                 "low_sample": count < MIN_SAMPLE_FOR_SUMMARY,
+                "rule_counts": dict(sorted(bucket["rule_counts"].items())),
                 "examples": _sort_examples(bucket["examples"]),
             }
         )
     patterns.sort(key=lambda row: (-row["total_cp_lost"], -row["mistake_count"], row["pattern"]))
 
+    eligible_patterns = [row for row in patterns if not row["low_sample"]]
+    top_coverage = _top_n_unique_coverage(
+        mistake_records,
+        eligible_patterns if eligible_patterns else patterns,
+        total_capped,
+        n=3,
+    )
     untagged = {
         "label": NO_PATTERN_LABEL,
         "mistake_count": untagged_count,
@@ -283,7 +336,8 @@ def build_weakness_report(
         "total_mistakes": total_mistakes,
         "total_mistake_cp_lost": total_capped,
         "raw_total_mistake_cp_lost": total_raw,
-        "summary": _build_summary(patterns, total_mistakes),
+        "top_n_coverage": top_coverage,
+        "summary": _build_summary(patterns, total_mistakes, top_coverage),
         "patterns": patterns,
         "untagged": untagged,
     }

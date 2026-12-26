@@ -220,6 +220,91 @@ def test_missed_tactic_does_not_trigger_for_equal_trade_or_truncated_defended_ca
     assert MISSED_TACTIC not in _tag_ids(truncated_defended)
 
 
+def test_missed_tactic_handles_short_and_empty_pv_lines() -> None:
+    # Empty PV returns no missed_tactic tag rather than crashing.
+    empty_pv = _evidence(
+        "4k3/8/8/8/8/8/4b3/3R2K1 w - - 0 1",
+        "Kg2",
+        best_line_san=(),
+        eval_before_cp=500,
+        eval_after_cp=150,
+        phase="endgame",
+    )
+    assert MISSED_TACTIC not in _tag_ids(empty_pv)
+
+    # 1-ply undefended capture (+3) triggers single_ply_undefended_capture rule.
+    one_ply = _evidence(
+        "4k3/8/8/8/8/8/4b3/4R1K1 w - - 0 1",
+        "Kg2",
+        best_line_san=("Rxe2+",),
+        eval_before_cp=500,
+        eval_after_cp=150,
+        phase="endgame",
+    )
+    one_ply_matches = {m.pattern: m.rule for m in tag_move(one_ply)}
+    assert one_ply_matches[MISSED_TACTIC] == "missed_tactic:single_ply_undefended_capture"
+
+    # 2-ply PV capturing a bishop where opponent makes a quiet move (+3).
+    two_ply = _evidence(
+        "4k3/8/8/8/8/8/4b3/4R1K1 w - - 0 1",
+        "Kg2",
+        best_line_san=("Rxe2+", "Kd7"),
+        eval_before_cp=500,
+        eval_after_cp=150,
+        phase="endgame",
+    )
+    two_ply_matches = {m.pattern: m.rule for m in tag_move(two_ply)}
+    assert two_ply_matches[MISSED_TACTIC] == "missed_tactic:pv_material_gain"
+
+    # 3-ply PV ending on a recapture-able square subtracts the moved piece value.
+    three_ply_recaptured = _evidence(
+        "4k3/8/3p4/4n3/8/5N2/8/4K3 w - - 0 1",
+        "Ke2",
+        best_line_san=("Kd2", "Kd7", "Nxe5"),
+        eval_before_cp=0,
+        eval_after_cp=-200,
+        phase="endgame",
+    )
+    assert MISSED_TACTIC not in _tag_ids(three_ply_recaptured)
+
+
+def test_tag_matches_record_firing_rule_ids() -> None:
+    shield_lapse = _evidence(
+        "r4rk1/pp3ppp/8/2b5/7q/8/PP3PPP/R2Q1RK1 w - - 0 1",
+        "g3",
+        best_line_san=("Qf3",),
+        eval_before_cp=0,
+        eval_after_cp=-300,
+        phase="middlegame",
+    )
+    assert {m.pattern: m.rule for m in tag_move(shield_lapse)}[KING_SAFETY] == (
+        "king_safety:signal_B"
+    )
+    costly_equal = _evidence(
+        "3rk3/8/8/8/8/8/8/3Q2K1 w - - 0 1",
+        "Qxd8+",
+        best_line_san=("Qd5",),
+        eval_before_cp=200,
+        eval_after_cp=0,
+        phase="endgame",
+    )
+    # Use a queen on d8 so it's an equal-value trade.
+    costly_equal_queen = _evidence(
+        "3qk3/8/8/8/8/8/8/3Q2K1 w - - 0 1",
+        "Qxd8+",
+        best_line_san=("Qd5",),
+        eval_before_cp=200,
+        eval_after_cp=0,
+        phase="endgame",
+    )
+    assert {m.pattern: m.rule for m in tag_move(costly_equal)}[BAD_TRADE] == (
+        "bad_trade:unfavorable_exchange"
+    )
+    assert {m.pattern: m.rule for m in tag_move(costly_equal_queen)}[BAD_TRADE] == (
+        "bad_trade:equal_value"
+    )
+
+
 # --- endgame_conversion ---
 
 

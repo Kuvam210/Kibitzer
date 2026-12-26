@@ -10,8 +10,20 @@ import chess
 import chess.engine
 import chess.pgn
 
-MATE_SCORE_CP = 100_000
-CRITICAL_LOSS_CP = 100
+from chess_tracker.thresholds import (
+    BEST_MAX_LOSS_CP,
+    ENDGAME_MAX_NON_PAWN_MATERIAL,
+    GOOD_MAX_LOSS_CP,
+    INACCURACY_MAX_LOSS_CP,
+    MISTAKE_MAX_LOSS_CP,
+    OPENING_MAX_PLY,
+)
+from chess_tracker.thresholds import (
+    CRITICAL_LOSS_CP as CRITICAL_LOSS_CP,
+)
+from chess_tracker.thresholds import (
+    MATE_SCORE_CP as MATE_SCORE_CP,
+)
 
 
 @dataclass(frozen=True)
@@ -43,13 +55,13 @@ class GameEvaluation:
 
 def classify_loss(centipawn_loss: int) -> str:
     """Map centipawn loss to stable labels, with thresholds in centipawns."""
-    if centipawn_loss <= 10:
+    if centipawn_loss <= BEST_MAX_LOSS_CP:
         return "best"
-    if centipawn_loss <= 50:
+    if centipawn_loss <= GOOD_MAX_LOSS_CP:
         return "good"
-    if centipawn_loss <= 100:
+    if centipawn_loss <= INACCURACY_MAX_LOSS_CP:
         return "inaccuracy"
-    if centipawn_loss <= 200:
+    if centipawn_loss <= MISTAKE_MAX_LOSS_CP:
         return "mistake"
     return "blunder"
 
@@ -74,9 +86,9 @@ def _phase(board: chess.Board, ply: int) -> str:
         )
         for color in chess.COLORS
     )
-    if non_pawn_material <= 14:
+    if non_pawn_material <= ENDGAME_MAX_NON_PAWN_MATERIAL:
         return "endgame"
-    if ply <= 20:
+    if ply <= OPENING_MAX_PLY:
         return "opening"
     return "middlegame"
 

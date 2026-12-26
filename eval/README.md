@@ -7,24 +7,30 @@ This directory holds the template for hand-labeling mistakes from your own analy
 After importing and analyzing your games (at a single engine version and depth), run:
 
 ```powershell
-uv run python -m chess_tracker.label_sheet --output eval/label_sheet.csv --limit 100 --seed 42
+uv run python -m chess_tracker.label_sheet --output eval/label_sheet.csv --limit 100 --seed 42 --tune-fraction 0.5
 ```
 
-Use `--engine-version` and `--depth` together if you want a profile other than the most recently completed one.
+Use `--engine-version` and `--depth` together if you want a profile other than the most recently completed one. This writes two files:
 
-## Columns
+1. `eval/label_sheet.csv` — the **blind** sheet for you to label. It includes `split` (`tune` or `heldout`) and leaves `my_label` and `notes` empty. It never exposes `assigned_tags`, `rules`, or `tag_reasons`.
+2. `eval/label_sheet.provenance.csv` — the **hidden join file** keyed by `sample_id`, storing `split`, `assigned_tags`, `rules`, and `tag_reasons` so precision/recall and per-rule errors can be computed after labeling.
 
-- `assigned_tags`: semicolon-separated pattern IDs produced by the rule-based tagger, or `No pattern found` when none matched.
-- `tag_reasons`: short evidence strings describing why each rule triggered.
-- `my_label`: **empty on purpose** — fill this with your own judgment using one or more pattern IDs separated by `;`, or `no_pattern`:
-  - `missed_fork`
-  - `hanging_piece`
-  - `missed_mate`
-  - `missed_tactic`
-  - `endgame_conversion`
-  - `king_safety`
-  - `bad_trade`
-  - `no_pattern`
-- `notes`: optional comments for false positives, false negatives, or edge cases.
+## Evaluation split rule
 
-Keep your filled `eval/label_sheet.csv` private if it contains games you do not want committed.
+- Thresholds and rules may only be tuned on rows where `split == "tune"`.
+- Reported precision and recall numbers must be computed only on rows where `split == "heldout"`.
+
+## `my_label` values
+
+Fill `my_label` with one or more pattern IDs separated by `;`, or `no_pattern`:
+
+- `missed_fork`
+- `hanging_piece`
+- `missed_mate`
+- `missed_tactic`
+- `endgame_conversion`
+- `king_safety`
+- `bad_trade`
+- `no_pattern`
+
+Keep your filled `eval/label_sheet.csv` and `eval/label_sheet.provenance.csv` private if they contain games you do not want committed.
