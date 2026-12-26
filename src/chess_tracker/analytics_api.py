@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from chess_tracker import demo_database
@@ -31,13 +31,19 @@ def get_session() -> Iterator[Session]:
         engine.dispose()
 
 
+_REQUIRED_DEMO_TABLES = frozenset({"games", "game_analyses", "move_analyses"})
+
+
 def get_demo_session() -> Generator[Session, None, None]:
     """Read only the marked demo database, without consulting the personal database URL."""
     if not demo_database.is_demo_database(demo_database.demo_database_path()):
         raise HTTPException(status_code=503, detail="Run the demo seed command first")
-    engine = make_engine(demo_database.demo_database_url(), allow_demo=True)
+    engine = make_engine(demo_database.demo_database_ro_url(), allow_demo=True)
     try:
         with Session(engine) as session:
+            tables = set(inspect(session.connection()).get_table_names())
+            if not _REQUIRED_DEMO_TABLES.issubset(tables):
+                raise HTTPException(status_code=503, detail="Run the demo seed command first")
             session.connection().exec_driver_sql("PRAGMA query_only = ON")
             yield session
     finally:

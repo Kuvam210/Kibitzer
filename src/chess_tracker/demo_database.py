@@ -3,6 +3,7 @@
 from contextlib import closing
 from pathlib import Path
 from sqlite3 import Error, connect
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy.engine import make_url
 
@@ -18,11 +19,32 @@ def demo_database_url() -> str:
     return f"sqlite:///{demo_database_path().resolve().as_posix()}"
 
 
+def demo_database_ro_url() -> str:
+    """Return a SQLite URI URL that enforces read-only access at the SQLite layer."""
+    return f"sqlite:///{demo_database_path().resolve().as_uri()}?mode=ro&uri=true"
+
+
 def sqlite_path(database_url: str) -> Path | None:
     url = make_url(database_url)
     if url.get_backend_name() != "sqlite" or not url.database or url.database == ":memory:":
         return None
-    return Path(url.database).resolve()
+    database = url.database
+    if database.startswith("file:"):
+        parsed = urlsplit(database)
+        if parsed.netloc not in {"", "localhost"}:
+            return None
+        raw_path = unquote(parsed.path)
+        if not raw_path or raw_path == ":memory:":
+            return None
+        if (
+            len(raw_path) >= 3
+            and raw_path[0] == "/"
+            and raw_path[1].isalpha()
+            and raw_path[2] == ":"
+        ):
+            raw_path = raw_path[1:]
+        return Path(raw_path).resolve()
+    return Path(database).resolve()
 
 
 def is_demo_database(path: Path) -> bool:
