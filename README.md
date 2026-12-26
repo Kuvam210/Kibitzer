@@ -1,4 +1,4 @@
-# Chess Tracker (working title)
+KIBITZER
 
 [![CI](https://github.com/Kuvam210/Kibitzer/actions/workflows/ci.yml/badge.svg)](https://github.com/Kuvam210/Kibitzer/actions/workflows/ci.yml)
 
