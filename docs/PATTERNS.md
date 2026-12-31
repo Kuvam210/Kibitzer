@@ -1,5 +1,11 @@
 # Weakness detection patterns
 
+## Synthetic puzzle benchmark method
+
+The benchmark reports **synthetic, not real-game accuracy**. It reservoir-samples puzzle rows from the cached Lichess puzzle export with a fixed seed, applying the puzzle's setup move before analysis. For each puzzle, it shuffles legal moves with the seeded RNG and considers at most eight candidates other than Stockfish's best move and the annotated puzzle solution. It applies each candidate and uses Stockfish at the same depth to measure the mover-relative loss. The first candidate losing at least 150 cp becomes the synthetic mistake. Invalid rows and rows with no qualifying candidate are skipped. Per-theme recall is detector hits divided by accepted synthetic mistakes; Wilson 95% intervals quantify binomial sampling uncertainty only.
+
+This construction favors curated tactical positions and clear engine-verified losses. The 150 cp floor excludes subtle errors, the eight-candidate cap can skip later qualifying moves, and excluding the best move and puzzle solution can omit alternate valid solutions. Puzzle-theme mapping also compresses different motifs into broad detector categories. These figures do not estimate precision, real-game recall, or player behavior.
+
 M4 tags mistakes and blunders (`centipawn_loss > 100`, matching `classification` values `mistake` and `blunder`) using deterministic rules built on `python-chess` board geometry and stored Stockfish evidence (`fen`, `uci`, `best_move_uci`, `best_line_uci`, `eval_before_cp`, `eval_after_cp`, `centipawn_loss`, and `phase`).
 
 Every rule is multi-label and non-exhaustive:

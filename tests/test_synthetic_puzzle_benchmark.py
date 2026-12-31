@@ -1,7 +1,7 @@
 import chess
 import pytest
 
-from chess_tracker.synthetic_puzzle_benchmark import mapped_target, puzzle_position
+from chess_tracker.synthetic_puzzle_benchmark import mapped_target, puzzle_position, wilson_interval
 
 
 @pytest.mark.parametrize(
@@ -26,3 +26,17 @@ def test_puzzle_position_applies_opponent_setup_before_solution() -> None:
     assert board.turn == chess.BLACK
     assert board.piece_at(chess.E4) == chess.Piece(chess.PAWN, chess.WHITE)
     assert solution == chess.Move.from_uci("e7e5")
+
+
+def test_wilson_interval_known_recall_value() -> None:
+    lower, upper = wilson_interval(6, 10)
+    assert lower == pytest.approx(0.3127, abs=0.0001)
+    assert upper == pytest.approx(0.8318, abs=0.0001)
+
+
+def test_wilson_interval_handles_all_successes_and_rejects_invalid_counts() -> None:
+    lower, upper = wilson_interval(10, 10)
+    assert lower == pytest.approx(0.7225, abs=0.0001)
+    assert upper == pytest.approx(1.0)
+    with pytest.raises(ValueError):
+        wilson_interval(11, 10)

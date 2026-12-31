@@ -7,6 +7,7 @@ import csv
 import io
 import random
 import sys
+import time
 from collections import Counter
 from importlib import import_module
 from pathlib import Path
@@ -50,6 +51,20 @@ TACTIC_THEMES = frozenset(
         "zugzwang",
     }
 )
+
+
+def wilson_interval(
+    successes: int, trials: int, z: float = 1.959963984540054
+) -> tuple[float, float]:
+    """Return the two-sided Wilson score interval for a binomial proportion."""
+    if trials < 1 or not 0 <= successes <= trials:
+        raise ValueError("Wilson interval requires 0 <= successes <= trials and trials >= 1")
+    proportion = successes / trials
+    z2 = z * z
+    denominator = 1 + z2 / trials
+    center = (proportion + z2 / (2 * trials)) / denominator
+    margin = z * ((proportion * (1 - proportion) / trials + z2 / (4 * trials**2)) ** 0.5)
+    return max(0.0, center - margin / denominator), min(1.0, center + margin / denominator)
 
 
 def mapped_target(themes: str) -> str | None:
@@ -233,6 +248,7 @@ def _run_sample(
     samples_per_theme: int,
     seed: int,
 ) -> dict[str, Any]:
+    started = time.perf_counter()
     rng = random.Random(seed)
     report: dict[str, Any] = {
         "label": "synthetic, not real-game accuracy",
@@ -261,12 +277,19 @@ def _run_sample(
                 _, evidence = synthetic
                 eligible += 1
                 detected += any(match.pattern == target for match in tag_move(evidence))
+            interval = wilson_interval(detected, eligible) if eligible else None
             report["themes"][target] = {
                 "synthetic_mistakes": eligible,
                 "detected": detected,
                 "recall": round(detected / eligible, 4) if eligible else None,
+                "wilson_95": (
+                    {"lower": round(interval[0], 4), "upper": round(interval[1], 4)}
+                    if interval
+                    else None
+                ),
                 "puzzles_considered": considered,
             }
+    report["runtime_seconds"] = round(time.perf_counter() - started, 2)
     return report
 
 
