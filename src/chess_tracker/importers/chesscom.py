@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
@@ -167,7 +167,15 @@ class ChessComImporter:
                 continue
             pgn = record.get("pgn")
             if isinstance(pgn, str):
-                games.extend(parse_pgn_text(pgn))
+                parsed_games = parse_pgn_text(pgn)
+                game_url = record.get("url")
+                if isinstance(game_url, str):
+                    parsed_url = urlsplit(game_url)
+                    match = re.fullmatch(r"/game/(?:live|daily)/([0-9]+)", parsed_url.path)
+                    if parsed_url.hostname == "www.chess.com" and match:
+                        game_id = match.group(1)
+                        parsed_games = [replace(game, external_id=game_id) for game in parsed_games]
+                games.extend(parsed_games)
         return ArchiveBatch(archive_url, games, response_etag, response_last_modified, False)
 
 

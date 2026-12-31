@@ -89,6 +89,24 @@ def test_importer_uses_contact_user_agent_and_only_completed_archive_games() -> 
     client.close()
 
 
+def test_archive_game_urls_provide_distinct_ids_when_pgn_site_header_is_shared() -> None:
+    month = json.loads((FIXTURES / "chesscom_month.json").read_text(encoding="utf-8"))
+    first = month["games"][0]
+    second = dict(first)
+    second["url"] = "https://www.chess.com/game/live/222222222"
+    month["games"].append(second)
+    shared_pgn = first["pgn"].replace("123456789", "shared-id")
+    month["games"][0]["pgn"] = shared_pgn
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=month)))
+    importer = ChessComImporter("ChessTracker test (contact: owner@example.org)", client=client)
+
+    batch = importer.fetch_archive("https://api.chess.com/pub/player/player_a/games/2026/11")
+
+    assert [game.external_id for game in batch.games] == ["123456789", "222222222"]
+    client.close()
+
+
 def test_importer_retries_rate_limits_with_backoff() -> None:
     waits: list[float] = []
     responses = iter(

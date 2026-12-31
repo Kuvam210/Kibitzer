@@ -1,5 +1,11 @@
 # Progress log
 
+## 2027-01-01 — Repair Chess.com game identity and start depth-20 batch
+
+- The capped import showed 100 fetched and 0 newly inserted even though the project DB held one row. Live archive inspection found 100 completed games sharing one PGN-derived ID. The importer now trusts a validated Chess.com game URL for its unique ID, and persistence repairs an existing row with an identical raw PGN by correcting its external ID without changing the raw PGN or deleting analysis.
+- Re-imported Kuvamisup's 100 newest completed Chess.com games into `C:\Kibitzer\data\chess_tracker.db`: 100 fetched, 99 inserted, one existing row repaired by raw-PGN match. Started Stockfish 19 at depth 20; at checkpoint, 2 analyses were complete, 1 was running, and 0 had failed. Do not report final game statistics until the batch finishes.
+- Regression tests cover duplicate PGN headers/unique archive URLs and stable raw-PGN ID repair. Full suite: 127 passed, 5 skipped; Ruff, format, mypy, pip-audit, and pre-commit passed.
+
 ## 2026-12-27 — Follow Chess.com username redirects
 
 - Fixed the Chess.com importer to follow the API's canonical lowercase username redirect. Added a recorded-archive fixture test that verifies the redirect is followed serially.

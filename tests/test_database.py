@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -62,6 +63,27 @@ def test_game_storage_is_idempotent_and_raw_pgn_is_immutable(
         game.raw_pgn = "changed"
         with pytest.raises(IntegrityError, match="raw imported PGN is immutable"):
             session.commit()
+    engine.dispose()
+
+
+def test_save_games_repairs_external_id_for_identical_existing_pgn(
+    migrated_database: tuple[Path, Config],
+) -> None:
+    database_path, _ = migrated_database
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with Session(engine) as session:
+        original = sample_game()
+        assert save_games(session, "chesscom", "Player_A", [original]) == 1
+        session.commit()
+
+        canonical = replace(original, external_id="chesscom-canonical-id")
+        assert save_games(session, "chesscom", "Player_A", [canonical]) == 0
+        session.commit()
+        assert session.scalar(select(func.count()).select_from(Game)) == 1
+        stored = session.scalar(select(Game))
+        assert stored is not None
+        assert stored.external_id == "chesscom-canonical-id"
+        assert stored.raw_pgn == original.raw_pgn
     engine.dispose()
 
 

@@ -54,8 +54,24 @@ def save_games(session: Session, platform: str, username: str, games: list[Parse
         if games
         else set()
     )
+    existing_by_pgn: dict[str, Game] = {}
+    for offset in range(0, len(games), 500):
+        pgns = [game.raw_pgn for game in games[offset : offset + 500]]
+        existing_by_pgn.update(
+            {
+                game.raw_pgn: game
+                for game in session.scalars(
+                    select(Game).where(Game.platform == platform, Game.raw_pgn.in_(pgns))
+                )
+            }
+        )
     for game in games:
         if game.external_id in existing_ids:
+            continue
+        same_pgn = existing_by_pgn.get(game.raw_pgn)
+        if same_pgn is not None:
+            same_pgn.external_id = game.external_id
+            existing_ids.add(game.external_id)
             continue
         session.add(
             Game(
