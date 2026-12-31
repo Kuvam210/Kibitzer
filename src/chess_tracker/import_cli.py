@@ -18,7 +18,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Import finished games from a public archive")
     parser.add_argument("--platform", choices=("chesscom", "lichess"), required=True)
     parser.add_argument("--username", required=True)
+    parser.add_argument(
+        "--max-games", type=int, default=None, help="Import only the N newest completed games"
+    )
     args = parser.parse_args()
+    if args.max_games is not None and args.max_games < 1:
+        parser.error("--max-games must be at least 1")
 
     settings = get_settings()
     engine = make_engine(settings.database_url)
@@ -29,13 +34,19 @@ def main() -> None:
             if args.platform == "chesscom":
                 chesscom_importer = ChessComImporter.from_environment()
                 try:
-                    result = sync_chesscom_user(args.username, session, chesscom_importer)
+                    result = sync_chesscom_user(
+                        args.username, session, chesscom_importer, max_games=args.max_games
+                    )
                 finally:
                     chesscom_importer.close()
             else:
-                lichess_importer = LichessImporter(settings.import_user_agent)
+                lichess_importer = LichessImporter(
+                    settings.import_user_agent, max_total_games=args.max_games
+                )
                 try:
-                    result = sync_lichess_user(args.username, session, lichess_importer)
+                    result = sync_lichess_user(
+                        args.username, session, lichess_importer, max_games=args.max_games
+                    )
                 finally:
                     lichess_importer.close()
         print(

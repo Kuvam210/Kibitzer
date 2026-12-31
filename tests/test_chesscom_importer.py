@@ -105,3 +105,50 @@ def test_importer_retries_rate_limits_with_backoff() -> None:
     assert importer.list_archives("player_a") == []
     assert waits == [2.0]
     client.close()
+
+
+def test_limited_sync_stops_at_newest_archive_and_later_sync_imports_older_archives() -> None:
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from chess_tracker.importers.chesscom import sync_chesscom_user
+    from chess_tracker.models import ArchiveState, Base, Game
+
+    archives = json.loads((FIXTURES / "chesscom_archives.json").read_text(encoding="utf-8"))
+    month = json.loads((FIXTURES / "chesscom_month.json").read_text(encoding="utf-8"))
+    newest_month = json.loads(json.dumps(month))
+    newest_month["games"][0]["url"] = "https://www.chess.com/game/live/555555555"
+    newest_month["games"][0]["pgn"] = (
+        newest_month["games"][0]["pgn"]
+        .replace("123456789", "555555555")
+        .replace("2026.11.20", "2026.12.20")
+    )
+    requests: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if request.url.path.endswith("/archives"):
+            return httpx.Response(200, json=archives)
+        if request.url.path.endswith("/2026/12"):
+            return httpx.Response(200, json=newest_month)
+        return httpx.Response(200, json=month)
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    importer = ChessComImporter("ChessTracker test (contact: owner@example.org)", client=client)
+    with Session(engine) as session:
+        first = sync_chesscom_user("Player_A", session, importer, max_games=1)
+        assert first.fetched_games == 1
+        assert first.requested_archives == 1
+        assert session.scalars(select(Game.external_id)).all() == ["555555555"]
+        assert session.scalars(select(ArchiveState.archive_url)).all() == [archives["archives"][1]]
+
+        second = sync_chesscom_user("Player_A", session, importer)
+        assert second.fetched_games == 1
+        assert second.requested_archives == 1
+        assert set(session.scalars(select(Game.external_id)).all()) == {"123456789", "555555555"}
+    assert requests.count("/pub/player/player_a/games/2026/11") == 1
+    assert requests.count("/pub/player/player_a/games/2026/12") == 1
+    client.close()
+    engine.dispose()
