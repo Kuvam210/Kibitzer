@@ -34,24 +34,70 @@ def test_import_cli_runs_and_closes_selected_importer(
     monkeypatch.setattr(import_cli, "make_session_factory", lambda _engine: lambda: _session())
     importer = FakeImporter()
     if platform == "lichess":
-        monkeypatch.setattr(import_cli, "LichessImporter", lambda _ua: importer)
+        monkeypatch.setattr(import_cli, "LichessImporter", lambda _ua, **_kwargs: importer)
         monkeypatch.setattr(
             import_cli,
             "sync_lichess_user",
-            lambda *_args: SimpleNamespace(fetched_games=3, inserted_games=2),
+            lambda *_args, **_kwargs: SimpleNamespace(fetched_games=3, inserted_games=2),
         )
     else:
         monkeypatch.setattr(ChessComImporter, "from_environment", lambda: importer)
         monkeypatch.setattr(
             import_cli,
             "sync_chesscom_user",
-            lambda *_args: SimpleNamespace(fetched_games=3, inserted_games=2),
+            lambda *_args, **_kwargs: SimpleNamespace(fetched_games=3, inserted_games=2),
         )
 
     import_cli.main()
 
     assert importer.closed
     assert "Fetched 3 finished games; inserted 2 new games." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("platform", ["lichess", "chesscom"])
+def test_import_cli_passes_optional_max_games(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["import", "--platform", platform, "--username", "alice", "--max-games", "100"],
+    )
+    monkeypatch.setattr(
+        import_cli,
+        "get_settings",
+        lambda: SimpleNamespace(import_user_agent="test", database_url="sqlite:///test.db"),
+    )
+    monkeypatch.setattr(
+        import_cli, "make_engine", lambda _url: SimpleNamespace(dispose=lambda: None)
+    )
+    monkeypatch.setattr(import_cli, "make_session_factory", lambda _engine: lambda: _session())
+    importer = FakeImporter()
+    seen: dict[str, object] = {}
+    if platform == "lichess":
+        monkeypatch.setattr(
+            import_cli, "LichessImporter", lambda _ua, **kwargs: seen.update(kwargs) or importer
+        )
+        monkeypatch.setattr(
+            import_cli,
+            "sync_lichess_user",
+            lambda *args, **kwargs: (
+                seen.update(kwargs) or SimpleNamespace(fetched_games=1, inserted_games=1)
+            ),
+        )
+    else:
+        monkeypatch.setattr(ChessComImporter, "from_environment", lambda: importer)
+        monkeypatch.setattr(
+            import_cli,
+            "sync_chesscom_user",
+            lambda *args, **kwargs: (
+                seen.update(kwargs) or SimpleNamespace(fetched_games=1, inserted_games=1)
+            ),
+        )
+
+    import_cli.main()
+
+    assert seen["max_games"] == 100
 
 
 @contextmanager

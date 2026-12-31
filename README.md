@@ -50,9 +50,9 @@ Run these PowerShell commands from the project root after setup. Set `STOCKFISH_
 uv run alembic upgrade head
 $LichessUser = '<MY LICHESS USERNAME>'
 $ChessComUser = '<MY CHESS.COM USERNAME>'
-uv run python -m chess_tracker.import_cli --platform lichess --username $LichessUser
+uv run python -m chess_tracker.import_cli --platform lichess --username $LichessUser --max-games 100
 if ($LASTEXITCODE -ne 0) { throw 'Lichess import failed' }
-uv run python -m chess_tracker.import_cli --platform chesscom --username $ChessComUser
+uv run python -m chess_tracker.import_cli --platform chesscom --username $ChessComUser --max-games 100
 if ($LASTEXITCODE -ne 0) { throw 'Chess.com import failed' }
 do {
     $result = uv run python -m chess_tracker.worker
@@ -64,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Label sheet generation failed' }
 uv run uvicorn chess_tracker.app:app --reload --app-dir src
 ```
 
-Each worker run processes all pending games it finds and prints the count completed in that batch. The loop repeats until a run reports zero pending games; those batch counts are the available progress output (there is no separate queue-status command). The label sheet includes up to 100 analyzed mistakes and leaves `my_label` blank. It also creates `eval/label_sheet.provenance.csv`; keep both files private if they contain games you do not want committed. Open `http://127.0.0.1:8000/` after the server starts. The importers keep completed games and the dashboard reads the database configured by `DATABASE_URL`.
+`--max-games 100` imports at most the 100 newest completed games from each platform. The flag is optional; without it, imports keep their existing full/incremental behavior. Lichess stops its newest-first export at the cap without advancing the incremental cursor. Chess.com fetches monthly archives newest-first and stops once it has enough games; a partial month is left uncached so a later unrestricted import can still fetch its older completed games. Requests remain serial. Each worker run processes all pending games it finds and prints the count completed in that batch. The loop repeats until a run reports zero pending games; those batch counts are the available progress output (there is no separate queue-status command). The label sheet includes up to 100 analyzed mistakes and leaves `my_label` blank. It also creates `eval/label_sheet.provenance.csv`; keep both files private if they contain games you do not want committed. Open `http://127.0.0.1:8000/` after the server starts. The importers keep completed games and the dashboard reads the database configured by `DATABASE_URL`.
 
 The earlier local depth-16 benchmark averaged 8.794 seconds per game across five public games. That suggests roughly 15 minutes for 100 games on that machine, but game length and position complexity vary, so treat it as a rough planning figure rather than a guarantee. The deeper pass runs on mistakes and blunders, so its extra time depends on how many such moves your games contain.
 
