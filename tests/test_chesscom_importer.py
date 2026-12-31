@@ -107,6 +107,30 @@ def test_importer_retries_rate_limits_with_backoff() -> None:
     client.close()
 
 
+def test_importer_follows_username_canonicalization_redirect_serially() -> None:
+    archives = json.loads((FIXTURES / "chesscom_archives.json").read_text(encoding="utf-8"))
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("/Kuvamisup/games/archives"):
+            return httpx.Response(
+                301,
+                headers={"Location": "https://api.chess.com/pub/player/kuvamisup/games/archives"},
+            )
+        return httpx.Response(200, json=archives)
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    importer = ChessComImporter("ChessTracker test (contact: owner@example.org)", client=client)
+
+    assert importer.list_archives("Kuvamisup") == archives["archives"]
+    assert [request.url.path for request in requests] == [
+        "/pub/player/Kuvamisup/games/archives",
+        "/pub/player/kuvamisup/games/archives",
+    ]
+    client.close()
+
+
 def test_limited_sync_stops_at_newest_archive_and_later_sync_imports_older_archives() -> None:
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
