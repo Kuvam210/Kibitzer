@@ -104,8 +104,13 @@ class LichessImporter:
             return response.text
         raise RuntimeError("Lichess retry loop ended unexpectedly")
 
-    def fetch_games(self, username: str, since: datetime | None = None) -> list[ParsedGame]:
+    def fetch_games(
+        self, username: str, since: datetime | None = None, *, max_games: int | None = None
+    ) -> list[ParsedGame]:
         """Fetch newest-first pages until the archive or configured cap is reached."""
+        if max_games is not None and max_games < 1:
+            raise ValueError("max_games must be positive")
+        limit = max_games if max_games is not None else self._max_total_games
         games: list[ParsedGame] = []
         until_ms: int | None = None
         since_ms = None
@@ -116,8 +121,8 @@ class LichessImporter:
             page_text = self.fetch_pgns(username, since, until_ms)
             page = parse_pgn_text(page_text)
             games.extend(page)
-            if self._max_total_games is not None and len(games) >= self._max_total_games:
-                return games[: self._max_total_games]
+            if limit is not None and len(games) >= limit:
+                return games[:limit]
             raw_game_count = len(re.findall(r"(?m)^\[Event\s", page_text))
             if raw_game_count < self._page_size or not page:
                 return games
@@ -150,6 +155,7 @@ def sync_lichess_user(
     importer: LichessImporter,
     *,
     now: Callable[[], datetime] | None = None,
+    max_games: int | None = None,
 ) -> SyncResult:
     """Import new games and advance the cursor only after a successful fetch."""
     from chess_tracker.database import get_cursor, save_cursor, save_games, utc_now
@@ -159,8 +165,13 @@ def sync_lichess_user(
         raise ValueError("Lichess username cannot be empty")
     cursor = get_cursor(session, "lichess", normalized_username)
     sync_started_at = (now or utc_now)()
-    games = importer.fetch_games(normalized_username, cursor)
+    games = (
+        importer.fetch_games(normalized_username, cursor)
+        if max_games is None
+        else importer.fetch_games(normalized_username, cursor, max_games=max_games)
+    )
     inserted = save_games(session, "lichess", normalized_username, games)
-    save_cursor(session, "lichess", normalized_username, sync_started_at)
+    if max_games is None:
+        save_cursor(session, "lichess", normalized_username, sync_started_at)
     session.commit()
     return SyncResult(fetched_games=len(games), accepted_games=len(games), inserted_games=inserted)

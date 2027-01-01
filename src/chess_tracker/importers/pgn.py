@@ -29,6 +29,7 @@ class ParsedGame:
     opening: str | None
     moves_san: tuple[str, ...]
     clocks_seconds: tuple[float | None, ...]
+    legacy_external_id: str | None = None
 
 
 def _clock_seconds(value: str) -> float:

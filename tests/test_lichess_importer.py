@@ -88,3 +88,42 @@ def test_importer_pages_through_large_archives_in_reverse_date_order() -> None:
         int(datetime(2026, 11, 30, 14, 5, tzinfo=UTC).timestamp() * 1000) - 1
     )
     client.close()
+
+
+def test_limited_sync_does_not_advance_cursor_and_later_sync_imports_older_fixture() -> None:
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from chess_tracker.importers.lichess import sync_lichess_user
+    from chess_tracker.models import Base, Game, ImportCursor
+
+    newest = FIXTURE.read_text(encoding="utf-8")
+    older = newest.replace("abcdefgh", "older001").replace("2026.11.30", "2026.11.29")
+    pages = iter([newest, newest, older, ""])
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, text=next(pages))
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    with Session(engine) as session:
+        limited = LichessImporter(
+            "ChessTracker test", client=client, page_size=1, max_total_games=1
+        )
+        first = sync_lichess_user("player_a", session, limited, max_games=1)
+        assert first.fetched_games == 1
+        assert session.scalar(select(ImportCursor)) is None
+
+        unbounded = LichessImporter("ChessTracker test", client=client, page_size=1)
+        second = sync_lichess_user("player_a", session, unbounded)
+        assert second.fetched_games == 2
+        assert session.scalars(select(Game.external_id).order_by(Game.external_id)).all() == [
+            "abcdefgh",
+            "older001",
+        ]
+    assert [request.url.params.get("since") for request in requests] == [None, None, None, None]
+    client.close()
+    engine.dispose()

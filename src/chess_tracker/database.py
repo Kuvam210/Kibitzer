@@ -54,8 +54,30 @@ def save_games(session: Session, platform: str, username: str, games: list[Parse
         if games
         else set()
     )
+    legacy_ids = sorted(
+        {game.legacy_external_id for game in games if game.legacy_external_id is not None}
+    )
+    existing_legacy_rows: dict[str, Game] = {}
+    for offset in range(0, len(legacy_ids), 500):
+        ids = legacy_ids[offset : offset + 500]
+        existing_legacy_rows.update(
+            {
+                game.external_id: game
+                for game in session.scalars(
+                    select(Game).where(Game.platform == platform, Game.external_id.in_(ids))
+                )
+            }
+        )
     for game in games:
         if game.external_id in existing_ids:
+            continue
+        legacy_id = game.legacy_external_id
+        legacy = existing_legacy_rows.get(legacy_id) if legacy_id is not None else None
+        if legacy_id is not None and legacy is not None and legacy.raw_pgn == game.raw_pgn:
+            legacy.external_id = game.external_id
+            del existing_legacy_rows[legacy_id]
+            existing_ids.discard(legacy_id)
+            existing_ids.add(game.external_id)
             continue
         session.add(
             Game(
