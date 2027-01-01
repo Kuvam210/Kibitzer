@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
@@ -83,7 +83,7 @@ class ChessComImporter:
         request_headers = {**self._headers, **(headers or {})}
         for attempt in range(self._max_retries + 1):
             try:
-                response = self._client.get(url, headers=request_headers)
+                response = self._client.get(url, headers=request_headers, follow_redirects=True)
             except httpx.TransportError:
                 if attempt == self._max_retries:
                     raise
@@ -167,7 +167,20 @@ class ChessComImporter:
                 continue
             pgn = record.get("pgn")
             if isinstance(pgn, str):
-                games.extend(parse_pgn_text(pgn))
+                parsed_games = parse_pgn_text(pgn)
+                game_url = record.get("url")
+                if isinstance(game_url, str):
+                    parsed_url = urlsplit(game_url)
+                    match = re.fullmatch(r"/game/(?:live|daily)/([0-9]+)", parsed_url.path)
+                    if parsed_url.hostname == "www.chess.com" and match:
+                        game_id = match.group(1)
+                        parsed_games = [
+                            replace(game, external_id=game_id, legacy_external_id=game.external_id)
+                            if game.external_id != game_id
+                            else game
+                            for game in parsed_games
+                        ]
+                games.extend(parsed_games)
         return ArchiveBatch(archive_url, games, response_etag, response_last_modified, False)
 
 
@@ -177,17 +190,24 @@ def sync_chesscom_user(
     importer: ChessComImporter,
     *,
     now: Callable[[], datetime] | None = None,
+    max_games: int | None = None,
 ) -> ChessComSyncResult:
     """Import all archive months once, then conditionally check only the newest month."""
     normalized_username = username.strip()
     if not normalized_username:
         raise ValueError("Chess.com username cannot be empty")
+    if max_games is not None and max_games < 1:
+        raise ValueError("max_games must be positive")
     sync_started_at = (now or utc_now)()
     try:
         archives = importer.list_archives(normalized_username)
         states = get_archive_states(session, "chesscom", normalized_username)
         unknown_archives = [url for url in archives if url not in states]
-        if unknown_archives:
+        if max_games is not None:
+            # A limited import walks newest months first and leaves partial months uncached,
+            # so a later unrestricted sync can fetch the unimported older games in them.
+            archives_to_fetch = list(reversed(archives))
+        elif unknown_archives:
             archives_to_fetch = unknown_archives
         elif archives:
             archives_to_fetch = [archives[-1]]
@@ -196,23 +216,36 @@ def sync_chesscom_user(
 
         fetched_games = 0
         inserted_games = 0
+        requested_archives = 0
         for archive_url in archives_to_fetch:
-            previous = states.get(archive_url)
+            # A capped replay must count the newest games, even in a cached month.
+            previous = states.get(archive_url) if max_games is None else None
             batch = importer.fetch_archive(
                 archive_url,
                 etag=previous.etag if previous else None,
                 last_modified=previous.last_modified if previous else None,
             )
-            fetched_games += len(batch.games)
-            inserted_games += save_games(session, "chesscom", normalized_username, batch.games)
-            save_archive_state(
-                session,
-                "chesscom",
-                normalized_username,
-                archive_url,
-                batch.etag,
-                batch.last_modified,
+            requested_archives += 1
+            games = sorted(
+                batch.games,
+                key=lambda game: (game.date or "", game.utc_time or ""),
+                reverse=True,
             )
+            remaining = max_games - fetched_games if max_games is not None else None
+            selected = games[:remaining] if remaining is not None else games
+            fetched_games += len(selected)
+            inserted_games += save_games(session, "chesscom", normalized_username, selected)
+            if max_games is None or len(selected) == len(batch.games):
+                save_archive_state(
+                    session,
+                    "chesscom",
+                    normalized_username,
+                    archive_url,
+                    batch.etag,
+                    batch.last_modified,
+                )
+            if max_games is not None and fetched_games >= max_games:
+                break
         save_cursor(session, "chesscom", normalized_username, sync_started_at)
         session.commit()
     except Exception:
@@ -221,5 +254,5 @@ def sync_chesscom_user(
     return ChessComSyncResult(
         fetched_games=fetched_games,
         inserted_games=inserted_games,
-        requested_archives=len(archives_to_fetch),
+        requested_archives=requested_archives,
     )
