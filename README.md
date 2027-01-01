@@ -6,7 +6,7 @@ A tool that pulls your games from Chess.com and Lichess, analyzes every move wit
 
 I'm building this because I play chess and want a clearer answer to *what should I fix?* Chess.com and Lichess already show your blunders per game, and tools like Aimchess and Lichess Insights cover parts of this. What I want is one place that combines both platforms, finds the patterns across hundreds of games, explains them in plain language, and turns them into training. This project tries to answer one question: **what is the most useful thing I can work on to get better?**
 
-> **Status:** setup, SQLite storage, public archive importers, fixed-depth Stockfish analysis, and the analytics dashboard are implemented. The Chess.com live check is waiting for a real contact value in `.env`; coaching and training features remain planned.
+> **Status:** setup, SQLite storage, public archive importers, fixed-depth Stockfish analysis, the analytics dashboard, and the coach API are implemented. The mock coach runs offline. Coach review and training features are still in progress.
 
 This is an independent project and is not affiliated with Chess.com or Lichess.
 
@@ -172,11 +172,19 @@ A combined view of performance across imported platforms:
 - Shows example positions from your own games for each pattern
 
 ### 5. LLM coach
-- Click any position or mistake and get a plain-English explanation
-- Explains why your move was weak, what the engine prefers, and why
-- Explains why the other candidate moves don't work as well
-- Every explanation is built from Stockfish data (eval swing, best line, detected motif), not guessed
-- Whole-game summary: key turning points and what went wrong
+
+The coach API explains stored moves and summarizes the tracked player's full game. It shows Stockfish's score change and preferred line, plus a reply from stored analysis when available. When the engine line supports a detected motif, the coach can include a short definition with a source. For a quiet position it can stick to the score and line. The ability to click a position on an analysis board and try an alternative move is planned for M7.
+
+Start the server with the normal Windows or Linux command above. Substitute a stored game ID and ply in these PowerShell examples.
+
+```powershell
+Invoke-RestMethod -Method Post 'http://127.0.0.1:8000/api/coach/games/1/moves/1'
+Invoke-RestMethod -Method Post 'http://127.0.0.1:8000/api/coach/games/1/summary'
+```
+
+The API uses the latest completed analysis for the game by default. Pass `engine_version` and `depth` together to choose another profile. Use `include_notes=false` for the explanation without glossary definitions. The response includes the engine profile, evidence used, and any guard rejections.
+
+`LLM_PROVIDER=mock` is the offline default. For the optional OpenAI provider, apply `uv run alembic upgrade head`, then set `LLM_PROVIDER=openai`, `LLM_API_KEY`, and a positive `LLM_DAILY_BUDGET_USD` in your private `.env`. Paid calls send the relevant chess positions and engine evidence to OpenAI. Kibitzer reserves room under the daily cap before each request and uses an engine template if the provider becomes unavailable. See [the private coach review workflow](eval/README.md#m5-coach-review).
 
 ### 6. Opening repertoire report
 - Shows where you leave known theory in each opening

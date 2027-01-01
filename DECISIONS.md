@@ -1,5 +1,13 @@
 # Decisions
 
+## 2027-01-02 — Ground coach output in approved evidence
+
+The coach will send structured Stockfish records and board observations to a provider. The provider chooses and orders evidence IDs and may request definitions for the observations it selected. Kibitzer renders those choices itself. This keeps every stated move, score, and board claim tied to the evidence and gives unsupported output a clear rejection path.
+
+The terminology notes use the text of [Glossary of chess by Wikipedia contributors](https://en.wikipedia.org/wiki/Glossary_of_chess), verified on 2027-01-02. Its article footer and the [Wikimedia reuse terms](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content) identify [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and require attribution, a license link, change disclosure, and the same license for adapted text. The app and review sheet carry that attribution for the rewritten notes. I use only the relevant glossary definitions, with no books, article images, or puzzle records in this knowledge base.
+
+For an optional live provider I use OpenAI Chat Completions with GPT-5.6 Luna, with [API support and text rates verified in the official model documentation](https://developers.openai.com/api/docs/models/gpt-5.6-luna). For a paid call, SQLite reserves an estimated upper cost before sending text evidence. I reserve against the UTC day, including retries and timeouts, so the local cap survives restarts and charges whose outcome is unknown remain covered. The estimate uses input bytes, a framing allowance, the cache-write input rate, and the full allowed output at the documented rate. If rates or model change, review those constants together. The paid configuration needs a local key and a positive cap. The mock keeps the default workflow offline.
+
 ## 2027-01-01 — Focus weakness review on positions where the result can still shift
 
 I exclude a flagged move from the weakness report and label-sheet sample when both evaluations exceed +5.00 or both fall below −5.00 from the mover's perspective. In the depth-20 audit, 190 of 596 flagged moves met that condition. This filter focuses review on costly moves in positions where there is more to learn about changes in the balance of the game. A move that crosses the threshold or flips the advantage stays eligible. The report shows the excluded count, and both entry points have an opt-in for the full set. Move labels, stored analysis, and tactical rules stay the same.

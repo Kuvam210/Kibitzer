@@ -122,3 +122,10 @@
 - Full local checks: Ruff passed, format check passed, mypy passed, pip-audit reported no known vulnerabilities, pre-commit passed, and pytest passed (**118 passed, 5 skipped**, 81% coverage). Migration tests cover upgrade and downgrade.
 - **Still weak:** the synthetic sample is only 10 cases per theme and cannot validate precision or real-game recall. No rule rewrites were attempted because the required held-out human labels are absent. The configured personal database has 0 games and 0 completed analyses, so real-game mistake fraction and deeper-pass cost are **not measured**.
 - **Needed from owner:** import and analyze personal games for real-game rate/cost measurements; provide the held-out labels before accepting any rule rewrite. M5 remains deferred. Push this feature branch and wait for owner-confirmed green GitHub CI; do not merge or tag.
+
+## 2027-01-02 — M5 coach checkpoint
+
+- Started `feature/m5-coach` from `49caaea`, the PR #8 merge on main. The stash holds the parallel worker and depth-20 checkpoint edits. Its base also includes three importer commits absent from main. I reviewed the stash without applying it.
+- The personal API explains a stored move and summarizes the tracked player's game. It verifies Stockfish lines, detects board features, and retrieves nine attributed glossary definitions. Provider proposals can only select supplied facts and relevant definitions. The guard logs rejections, retries once, and uses an engine template if needed. The optional paid adapter reserves each request against a persistent UTC cap.
+- Verified both endpoints by running the server locally and calling them with the mock against stored depth-20 Stockfish analyses. The test suite had 143 passes and 5 skips. Ruff lint/format, mypy, and pip-audit passed. The migration tests cover up/down and concurrent paid reservations.
+- Generated 30 paired tune positions and 60 mock answers in `data/raw/coach_review.m5.csv`. All 30 had at least one retrieved definition available. The sheet and its key stay local. The human review is pending, and the paid provider needs an owner-supplied local API key and budget if we run a live check.
