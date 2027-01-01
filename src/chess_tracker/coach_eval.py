@@ -93,10 +93,13 @@ def generate_review(
     limit: int = 30,
     seed: int = 42,
     provider: CoachProvider | None = None,
+    require_paid: bool = False,
 ) -> int:
     """Generate both conditions for each selected position without adding reviewer results."""
     if limit < 1:
         raise ValueError("Review limit must be positive")
+    if require_paid and (provider is None or provider.name != "openai"):
+        raise ValueError("A paid review requires OpenAI. Set LLM_PROVIDER=openai in .env.")
     key_path = output.with_suffix(".key.csv")
     if output.exists() or key_path.exists() or key_path == output:
         raise ValueError("Choose a new review output path")
@@ -111,6 +114,21 @@ def generate_review(
     selected = available[:limit]
     rng.shuffle(selected)
     coach = Coach(provider or MockCoachProvider())
+    paired: list[tuple[CoachPrompt, list[tuple[str, CoachResult]]]] = []
+    for number, prompt in enumerate(selected, start=1):
+        variants = [("with_notes", prompt), ("without_notes", replace(prompt, notes=()))]
+        rng.shuffle(variants)
+        answers: list[tuple[str, CoachResult]] = []
+        for name, variant in variants:
+            answer = coach.explain(variant)
+            if require_paid and answer.provider != "openai":
+                raise ValueError(
+                    f"Position {number} did not get a valid answer from OpenAI. "
+                    "Review files were not written."
+                )
+            answers.append((name, answer))
+        paired.append((prompt, answers))
+
     output.parent.mkdir(parents=True, exist_ok=True)
     with (
         output.open("x", encoding="utf-8", newline="") as handle,
@@ -146,13 +164,8 @@ def generate_review(
                 "guard_rejections_b",
             )
         )
-        for number, prompt in enumerate(selected, start=1):
-            variants = [
-                ("with_notes", coach.explain(prompt)),
-                ("without_notes", coach.explain(replace(prompt, notes=()))),
-            ]
-            rng.shuffle(variants)
-            (a_name, a), (b_name, b) = variants
+        for number, (prompt, answers) in enumerate(paired, start=1):
+            (a_name, a), (b_name, b) = answers
             position = prompt.positions[0]
             review.writerow(
                 (
@@ -197,14 +210,16 @@ def main() -> None:
     parser.add_argument(
         "--use-configured-provider",
         action="store_true",
-        help="Use LLM_PROVIDER instead of the local mock for this run",
+        help="Require both answers to come from the configured OpenAI provider",
     )
     args = parser.parse_args()
     settings = get_settings()
     engine = make_engine(settings.database_url)
     try:
         provider: CoachProvider = MockCoachProvider()
-        if args.use_configured_provider and settings.llm_provider == "openai":
+        if args.use_configured_provider:
+            if settings.llm_provider != "openai":
+                raise ValueError("A paid review requires OpenAI. Set LLM_PROVIDER=openai in .env.")
             provider = OpenAICoachProvider.from_settings(settings, engine)
         with Session(engine) as session:
             count = generate_review(
@@ -216,6 +231,7 @@ def main() -> None:
                 limit=args.limit,
                 seed=args.seed,
                 provider=provider,
+                require_paid=args.use_configured_provider,
             )
     except ValueError as error:
         parser.error(str(error))

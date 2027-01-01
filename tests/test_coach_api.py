@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from chess_tracker import analytics_api, coach_api
 from chess_tracker.app import app, create_app
-from chess_tracker.coach import Coach, build_prompt
+from chess_tracker.coach import Coach, MockCoachProvider, build_prompt
 from chess_tracker.coach_eval import generate_review
 from chess_tracker.coach_provider import OpenAICoachProvider, UsageLedger
 from chess_tracker.config import Settings
@@ -160,4 +160,41 @@ def test_review_pairs_the_same_tune_position_and_leaves_human_fields_blank(
     assert "Nc7+" in row["answer_a"] and "Nc7+" in row["answer_b"]
     assert sorted("CC BY-SA" in row[column] for column in ("answer_a", "answer_b")) == [False, True]
     assert output.with_suffix(".key.csv").exists()
+    engine.dispose()
+
+
+def test_paid_review_rejects_mock_and_does_not_publish_a_partial_template_sheet(
+    coach_db: tuple[str, int], tmp_path: Path
+) -> None:
+    url, _ = coach_db
+    engine = create_engine(url)
+    tune, output = tmp_path / "tune.csv", tmp_path / "paid.csv"
+    with tune.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(("split", "fen"))
+        writer.writerow(("tune", fork_position().fen))
+    with Session(engine) as session:
+        with pytest.raises(ValueError, match="requires OpenAI"):
+            generate_review(
+                session, tune, output, limit=1, engine_version="19", depth=20, require_paid=True
+            )
+        # The first paid answer succeeds. The other arm hits the guard twice.
+        scripted = MockCoachProvider(
+            ['{"facts":["p1-eval"],"definitions":[]}', '{"facts":["unknown"]}', "{}"]
+        )
+        scripted.name = "openai"
+        with pytest.raises(ValueError, match="answer from OpenAI"):
+            generate_review(
+                session,
+                tune,
+                output,
+                limit=1,
+                engine_version="19",
+                depth=20,
+                provider=scripted,
+                require_paid=True,
+            )
+        assert len(scripted.requests) == 3
+    assert not output.exists()
+    assert not output.with_suffix(".key.csv").exists()
     engine.dispose()

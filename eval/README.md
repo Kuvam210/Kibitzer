@@ -51,4 +51,4 @@ uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prio
 
 Keep the review CSV and the companion `.key.csv` under `data/raw/`. In the review, enter the number of factual errors in `errors_a` and `errors_b`, including zero for an answer you checked and found correct. Mark a preference if one answer is clearer, and explain any ambiguous calls in `notes`. Open the key after marking to see which answer could use definitions. The review is only complete after a person marks the sheet.
 
-The generator needs at least the requested number of usable tune positions. Use a new output filename for each run. Add `--use-configured-provider` only for a deliberate provider comparison after setting your key and budget.
+The generator needs at least the requested number of usable tune positions. Use a new output filename for each run. Add `--use-configured-provider` after setting your OpenAI key and budget. This mode writes the sheet and separate key only after every position has two accepted answers from OpenAI. A mock or template answer stops the paid run.
