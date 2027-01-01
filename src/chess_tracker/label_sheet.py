@@ -14,6 +14,7 @@ from chess_tracker.analytics_api import _profile
 from chess_tracker.config import get_settings
 from chess_tracker.database import make_engine
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.review_scope import is_already_decided
 from chess_tracker.weaknesses import NO_PATTERN_LABEL, MoveEvidence, tag_move
 
 # Visible to the human labeler — intentionally excludes assigned_tags, rule, and tag_reasons.
@@ -46,22 +47,67 @@ PROVENANCE_COLUMNS: tuple[str, ...] = (
     "tag_reasons",
 )
 
+DEFAULT_LIMIT = 100
+DEFAULT_SEED = 42
+DEFAULT_TUNE_FRACTION = 0.5
+
 
 def default_provenance_path(output_path: Path) -> Path:
     """Return the companion hidden join-file path next to the label sheet."""
     return output_path.with_name(f"{output_path.stem}.provenance.csv")
 
 
+def _sample_moves(
+    candidates: list[tuple[Game, MoveAnalysis]], limit: int, rng: random.Random
+) -> list[tuple[Game, MoveAnalysis]]:
+    if len(candidates) <= limit:
+        return candidates
+    return sorted(rng.sample(candidates, limit), key=lambda pair: (pair[0].id, pair[1].ply))
+
+
+def _tune_size(total: int, fraction: float) -> int:
+    rounded = round(total * fraction)
+    return max(1, min(total - 1, rounded)) if total >= 2 else rounded
+
+
+def _position_key(fen: str) -> str:
+    """Identify the same position even if its halfmove or fullmove clock differs."""
+    return " ".join(fen.split()[:4])
+
+
+def _protected_tune_positions(
+    candidates: list[tuple[Game, MoveAnalysis]], prior_tune_sheets: tuple[Path, ...]
+) -> set[str]:
+    # Reconstruct the original default draw from this profile before filtering.
+    rng = random.Random(DEFAULT_SEED)
+    legacy = _sample_moves(candidates, DEFAULT_LIMIT, rng)
+    indices = list(range(len(legacy)))
+    rng.shuffle(indices)
+    protected = {
+        _position_key(legacy[i][1].fen)
+        for i in indices[: _tune_size(len(indices), DEFAULT_TUNE_FRACTION)]
+    }
+    for path in prior_tune_sheets:
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not {"split", "fen"}.issubset(reader.fieldnames or ()):
+                raise ValueError(f"Prior tune sheet must have split and fen columns: {path}")
+            protected.update(_position_key(row["fen"]) for row in reader if row["split"] == "tune")
+    return protected
+
+
 def generate_label_sheet(
     session: Session,
     output_path: Path,
     *,
-    limit: int = 100,
-    seed: int = 42,
-    tune_fraction: float = 0.5,
+    limit: int = DEFAULT_LIMIT,
+    seed: int = DEFAULT_SEED,
+    tune_fraction: float = DEFAULT_TUNE_FRACTION,
     provenance_path: Path | None = None,
     engine_version: str | None = None,
     depth: int | None = None,
+    include_decided: bool = False,
+    prior_tune_sheets: tuple[Path, ...] = (),
 ) -> int:
     """Sample analyzed user mistakes from one engine profile and leave my_label empty."""
     if not 0.0 < tune_fraction < 1.0:
@@ -93,20 +139,31 @@ def generate_label_sheet(
             continue
         candidates.append((game, move))
 
+    tune_positions = _protected_tune_positions(candidates, prior_tune_sheets)
+    eligible = [
+        (game, move)
+        for game, move in candidates
+        if include_decided or not is_already_decided(move.eval_before_cp, move.eval_after_cp)
+    ]
     rng = random.Random(seed)
-    if len(candidates) > limit:
-        selected = rng.sample(candidates, limit)
-        selected.sort(key=lambda pair: (pair[0].id, pair[1].ply))
-    else:
-        selected = candidates
+    selected = _sample_moves(eligible, limit, rng)
 
-    # Seeded random assignment of each sampled mistake to tune vs heldout split.
+    # Keep reviewed positions and all repeats together, even if the tune share grows.
+    position_keys = [_position_key(move.fen) for _, move in selected]
+    position_counts: dict[str, int] = {}
+    for key in position_keys:
+        position_counts[key] = position_counts.get(key, 0) + 1
+    tune_count = sum(position_counts.get(key, 0) for key in tune_positions)
+    target_tune_count = _tune_size(len(selected), tune_fraction)
     indices = list(range(len(selected)))
     rng.shuffle(indices)
-    tune_count = round(len(selected) * tune_fraction)
-    if len(selected) >= 2:
-        tune_count = max(1, min(len(selected) - 1, tune_count))
-    tune_indices = set(indices[:tune_count])
+    for index in indices:
+        if tune_count >= target_tune_count:
+            break
+        key = position_keys[index]
+        if key not in tune_positions:
+            tune_positions.add(key)
+            tune_count += position_counts[key]
 
     join_path = provenance_path or default_provenance_path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +177,7 @@ def generate_label_sheet(
         label_writer.writeheader()
         prov_writer.writeheader()
         for sample_id, (game, move) in enumerate(selected, start=1):
-            split = "tune" if (sample_id - 1) in tune_indices else "heldout"
+            split = "tune" if position_keys[sample_id - 1] in tune_positions else "heldout"
             evidence = MoveEvidence(
                 fen=move.fen,
                 uci=move.uci,
@@ -173,11 +230,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("eval/label_sheet.csv"))
     parser.add_argument("--provenance-output", type=Path, default=None)
-    parser.add_argument("--limit", type=int, default=100)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--tune-fraction", type=float, default=0.5)
+    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--tune-fraction", type=float, default=DEFAULT_TUNE_FRACTION)
     parser.add_argument("--engine-version", default=None)
     parser.add_argument("--depth", type=int, default=None)
+    parser.add_argument(
+        "--include-decided", action="store_true", help="Keep mistakes in already-decided positions"
+    )
+    parser.add_argument(
+        "--prior-tune-sheet",
+        type=Path,
+        action="append",
+        default=[],
+        help="Keep tune positions from an earlier CSV out of held-out (repeatable)",
+    )
     args = parser.parse_args()
 
     engine = make_engine(get_settings().database_url)
@@ -192,6 +259,8 @@ def main() -> None:
                 provenance_path=args.provenance_output,
                 engine_version=args.engine_version,
                 depth=args.depth,
+                include_decided=args.include_decided,
+                prior_tune_sheets=tuple(args.prior_tune_sheet),
             )
         prov_path = args.provenance_output or default_provenance_path(args.output)
         print(f"Wrote {count} unlabeled mistakes to {args.output} (provenance: {prov_path}).")
