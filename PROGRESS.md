@@ -1,5 +1,10 @@
 # Progress log
 
+## 2027-01-01 — Repair Chess.com game identity
+
+- Live archive inspection found distinct completed games sharing a PGN-derived ID. The importer uses the per-game archive URL for identity and can correct a legacy ID while leaving the raw PGN and saved analysis intact.
+- Regression tests cover duplicate PGN headers/unique archive URLs and stable raw-PGN ID repair. Full suite: 127 passed, 5 skipped; Ruff, format, mypy, pip-audit, and pre-commit passed.
+
 ## 2026-12-27 — Follow Chess.com username redirects
 
 - Fixed the Chess.com importer to follow the API's canonical lowercase username redirect. Added a recorded-archive fixture test that verifies the redirect is followed serially.
