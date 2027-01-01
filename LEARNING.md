@@ -75,3 +75,9 @@ On this Windows machine, Stockfish 19 at depth 16 with one thread analyzed five 
 The revised default-depth hand-check suite passed **18/18 positions locally with Stockfish 19**, including a mate-in-one check and a fixed-centipawn pure classifier boundary check. The earlier 100-game depth-2 run was only a throughput/cache smoke test. It does not validate move labels or accuracy, and no accuracy figures from that run should be quoted.
 
 For detector v2, a public puzzle label means a tactic is available, not that a player missed it. I synthesize a mistake by choosing a different legal move and checking with Stockfish that it loses at least 150 cp. This gives a repeatable check of mapped motifs, but it cannot replace human-labeled held-out games. I used 10 synthetic mistakes per theme; the small samples and synthetic construction mean the reported recall is only a narrow benchmark. The rule rewrites stay blocked until the held-out labels exist.
+
+## Coach and review
+
+I let the provider select from evidence IDs I can check. Each one points at a Stockfish score, a replayed legal line, or a board observation from that line. The app produces the finished sentences and attaches definitions separately. This contract limits how freely the provider can write, but it makes unsupported chess claims rejectable before the response reaches the user.
+
+Paid requests reserve their estimated maximum local cost before sending anything. A single SQLite write checks the total for the UTC day and reserves the next request, so simultaneous requests share the same allowance. A network timeout may still be charged, so it keeps its reservation. The mock lets me exercise the same coach behavior without an account. The paired review separates the effect of glossary notes from the underlying engine evidence and leaves the factual-error counts for the reviewer.

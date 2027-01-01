@@ -40,3 +40,15 @@ Fill `my_label` with one or more pattern IDs separated by `;`, or `no_pattern`:
 - `no_pattern`
 
 Keep your filled `eval/label_sheet.csv` and `eval/label_sheet.provenance.csv` private if they contain games you do not want committed.
+
+## M5 coach review
+
+Use a prior tune snapshot or a generated label sheet as input. The coach review selects distinct tune positions and prepares two answers to the same position in a randomized order. One arm has access to definitions for detected motifs. The other sees the same engine data and board observations. The mock runs locally by default.
+
+```powershell
+uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --output data/raw/coach_review.csv
+```
+
+Keep the review CSV and the companion `.key.csv` under `data/raw/`. In the review, enter the number of factual errors in `errors_a` and `errors_b`, including zero for an answer you checked and found correct. Mark a preference if one answer is clearer, and explain any ambiguous calls in `notes`. Open the key after marking to see which answer could use definitions. The review is only complete after a person marks the sheet.
+
+The generator needs at least the requested number of usable tune positions. Use a new output filename for each run. Add `--use-configured-provider` after setting your OpenAI key and budget. This mode writes the sheet and separate key only after every position has two accepted answers from OpenAI. A mock or template answer stops the paid run.
