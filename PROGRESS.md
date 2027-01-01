@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-27 — Follow Chess.com username redirects
+
+- Fixed the Chess.com importer to follow the API's canonical lowercase username redirect. Added a recorded-archive fixture test that verifies the redirect is followed serially.
+- Verified the full suite: 125 passed, 5 skipped. Ruff, format, mypy, and pre-commit passed; pip-audit had passed earlier on this unchanged dependency set.
+
 ## 2026-12-27 — Synthetic benchmark and import instructions
 
 - On `chore/benchmark-and-import`, added Wilson 95% intervals and runtime to the transient benchmark output, with unit tests for known intervals and invalid counts.

@@ -83,7 +83,7 @@ class ChessComImporter:
         request_headers = {**self._headers, **(headers or {})}
         for attempt in range(self._max_retries + 1):
             try:
-                response = self._client.get(url, headers=request_headers)
+                response = self._client.get(url, headers=request_headers, follow_redirects=True)
             except httpx.TransportError:
                 if attempt == self._max_retries:
                     raise
