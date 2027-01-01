@@ -13,7 +13,7 @@ from chess_tracker.groq_provider import GroqCoachProvider
 from chess_tracker.models import Base, GroqRequest
 from test_coach import fork_position, profile
 
-GOOD = '{"facts":["p1-eval","p1-best"],"definitions":[]}'
+GOOD = '{"facts":["p1-eval","p1-best","p1-reply","p1-fork"],"definitions":[]}'
 
 
 class Clock:

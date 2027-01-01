@@ -5,6 +5,7 @@ import pytest
 
 from chess_tracker.coach import Coach, MockCoachProvider, build_prompt
 from chess_tracker.coach_features import detect_observations
+from chess_tracker.coach_lines import line_consequences
 from chess_tracker.models import GameAnalysis, MoveAnalysis
 
 
@@ -27,6 +28,65 @@ def fork_position() -> MoveAnalysis:
         centipawn_loss=450,
         critical=True,
     )
+
+
+@pytest.mark.parametrize("proposed", [["p32-eval"], ["p32-eval", "p32-best", "p32-material"]])
+def test_qxf4_requires_both_san_lines_and_explains_the_material_loss(proposed: list[str]) -> None:
+    # A constructed Qxf4 stand-in for the private live case. Qh5 keeps the queen.
+    # After Qxf4 exf4 the queen is gone, and the quiet king moves finish the comparison.
+    move = fork_position()
+    move.ply = 32
+    move.fen = "6k1/8/7q/8/5P2/4P3/6P1/6K1 b - - 0 16"
+    move.uci = "h6f4"
+    move.eval_before_cp, move.eval_after_cp = 600, -200
+    move.best_line_uci = ["h6h5", "g2g3", "h5h3", "g1f2"]
+    move.refutation_line_uci = ["e3f4", "g8g7", "g1f2"]
+    prompt = build_prompt(profile(), [move])
+    old_live_shape = json.dumps({"facts": proposed, "definitions": []})
+    result = Coach(MockCoachProvider([old_live_shape, old_live_shape])).explain(prompt)
+    assert result.provider == "template" and result.guard_rejections == 2
+    for required in ("Qxf4", "Qh5", "g3", "Qh3", "Kf2", "exf4", "Kg7", "+6.00", "-2.00"):
+        assert required in result.explanation
+    assert "8 points less material" in result.explanation
+    assert "takes Black's queen" in result.explanation
+    assert "passed pawn" not in result.explanation.lower()
+    assert "at ply 32" not in result.explanation.lower()
+    assert result.definitions == ()
+    position = prompt.positions[0]
+    assert position.preferred.material_balance == 6 and position.played_line.material_balance == -2
+    assert [capture.san for capture in position.played_line.captures] == ["Qxf4", "exf4"]
+
+
+def test_reply_mate_is_evidence_of_king_danger() -> None:
+    move = fork_position()
+    move.fen = "6k1/r7/8/8/8/8/1P3PPP/6K1 w - - 0 1"
+    move.uci = "b2b3"
+    move.best_line_uci = ["h2h3", "a7a1", "g1h2"]
+    move.refutation_line_uci = ["a7a1"]
+    move.eval_after_cp = -99_999
+    prompt = build_prompt(profile(), [move])
+    assert prompt.positions[0].played_line.checks == ("Ra1#",)
+    assert prompt.positions[0].played_line.immediate_mates == ("Ra1#",)
+    result = Coach(MockCoachProvider()).explain(prompt)
+    assert "Ra1# checkmates White" in result.explanation
+    assert {note.tag for note in result.definitions} == {"king_safety"}
+
+
+def test_positional_note_needs_a_branch_difference_caused_by_the_first_move() -> None:
+    move = fork_position()
+    move.fen = "6k1/8/3p4/4P3/8/8/8/6K1 w - - 0 1"
+    move.uci = "g1f2"
+    move.best_line_uci = ["e5e6", "g8f8"]
+    move.refutation_line_uci = ["g8f8"]
+    result = Coach(MockCoachProvider()).explain(build_prompt(profile(), [move]))
+    assert "e-pawn becomes a passed pawn" in result.explanation
+    assert {note.tag for note in result.definitions} == {"passed_pawn"}
+
+    # Both candidates leave the existing isolation of the e-pawn intact.
+    move.best_line_uci = ["g1h2", "g8f8"]
+    result = Coach(MockCoachProvider()).explain(build_prompt(profile(), [move]))
+    assert "do not show a clear reason for the lower evaluation" in result.explanation
+    assert result.definitions == ()
 
 
 def test_mock_gets_engine_data_and_only_detected_definitions() -> None:
@@ -87,8 +147,9 @@ def test_guard_retries_once_and_uses_engine_template_on_invalid_move(
 
 
 def test_guard_accepts_one_corrected_response_and_requires_detected_feature_for_note() -> None:
-    bad = json.dumps({"facts": ["p1-eval"], "definitions": ["fork"]})
-    corrected = json.dumps({"facts": ["p1-eval", "p1-best"], "definitions": []})
+    required = ["p1-eval", "p1-best", "p1-reply", "p1-fork"]
+    bad = json.dumps({"facts": required, "definitions": ["opposition"]})
+    corrected = json.dumps({"facts": required, "definitions": []})
     provider = MockCoachProvider([bad, corrected])
     result = Coach(provider).explain(build_prompt(profile(), [fork_position()]))
     assert result.provider == "mock"
@@ -101,14 +162,62 @@ def test_no_motif_keeps_explanation_engine_only() -> None:
     move.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     move.uci = "e2e4"
     move.best_line_uci = ["d2d4", "d7d5"]
-    move.refutation_line_uci = []
+    move.refutation_line_uci = ["e7e5"]
     move.eval_before_cp = 20
     move.eval_after_cp = 15
     prompt = build_prompt(profile(), [move])
     assert prompt.notes == ()
     result = Coach(MockCoachProvider()).explain(prompt)
     assert result.definitions == ()
-    assert set(result.evidence_ids) == {"p1-eval", "p1-best"}
+    assert set(result.evidence_ids) == {"p1-eval", "p1-best", "p1-reply", "p1-uncertain"}
+    assert "do not show a clear reason" in result.explanation
+
+
+def test_missing_reply_uses_next_stored_board_or_matching_engine_search() -> None:
+    move = fork_position()
+    move.refutation_line_uci = []
+    after = chess.Board(move.fen)
+    after.push_uci(move.uci)
+    following = MoveAnalysis(ply=2, fen=after.fen(), best_line_uci=["a8a2"])
+    analysis = profile()
+    analysis.moves = [move, following]
+    assert "Ra2+" in Coach(MockCoachProvider()).explain(build_prompt(analysis, [move])).explanation
+
+    following.fen = chess.STARTING_FEN
+    with pytest.raises(ValueError, match="Missing Stockfish reply line"):
+        build_prompt(analysis, [move])
+
+    def search(board: chess.Board) -> list[str]:
+        assert board.fen() == after.fen()
+        return ["a8a2"]
+
+    prompt = build_prompt(analysis, [move], search_reply=search)
+    assert prompt.positions[0].played_line.checks == ("Ra2+",)
+
+
+def test_checkmating_move_has_no_reply_and_needs_no_provider_inference() -> None:
+    move = fork_position()
+    move.fen = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1"
+    move.uci = "a1a8"
+    move.best_line_uci = [move.uci]
+    move.refutation_line_uci = []
+    move.eval_before_cp = move.eval_after_cp = 100_000
+    result = Coach(MockCoachProvider()).explain(build_prompt(profile(), [move]))
+    assert "White played Ra8#" in result.explanation
+    assert "Stockfish preferred 1. Ra8#" in result.explanation
+    assert "there is no reply" in result.explanation
+
+
+def test_material_ledger_handles_en_passant_and_promotion() -> None:
+    board = chess.Board("1r2k3/P7/8/3pP3/8/8/8/4K3 w - d6 0 1")
+    moves = tuple(chess.Move.from_uci(uci) for uci in ("e5d6", "e8f7", "a7b8q"))
+    evidence, _ = line_consequences(board, moves)
+    assert [(move.san, move.piece) for move in evidence.captures] == [
+        ("exd6", "pawn"),
+        ("axb8=Q", "rook"),
+    ]
+    assert evidence.material_balance == 10
+    assert not evidence.settled
 
 
 def test_summary_uses_whole_game_counts_and_limits_featured_positions() -> None:
@@ -150,7 +259,7 @@ def test_coach_keeps_san_intact_in_features() -> None:
     move.fen = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1"
     move.uci = "a1b1"
     move.best_line_uci = ["a1a8"]
-    move.refutation_line_uci = []
+    move.refutation_line_uci = ["h7h6"]
     prompt = build_prompt(profile(), [move])
     fact = next(fact for fact in prompt.facts if fact.motif == "back_rank_mate")
     assert "Ra8# mates" in fact.text

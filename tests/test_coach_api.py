@@ -182,7 +182,11 @@ def test_paid_review_rejects_mock_and_does_not_publish_a_partial_template_sheet(
             )
         # The first paid answer succeeds. The other arm hits the guard twice.
         scripted = MockCoachProvider(
-            ['{"facts":["p1-eval"],"definitions":[]}', '{"facts":["unknown"]}', "{}"]
+            [
+                '{"facts":["p1-eval","p1-best","p1-reply","p1-fork"],"definitions":[]}',
+                '{"facts":["unknown"]}',
+                "{}",
+            ]
         )
         scripted.name = "openai"
         scripted.model = "gpt-5.6-luna"
@@ -216,7 +220,14 @@ def test_groq_review_resumes_a_pair_without_requerying_its_first_answer(
     identity = "openai/gpt-oss-20b"
     valid = {
         "model": identity,
-        "choices": [{"message": {"content": '{"facts":["p1-eval"],"definitions":[]}'}}],
+        "choices": [
+            {
+                "message": {
+                    "content": '{"facts":["p1-eval","p1-best","p1-reply","p1-fork"],'
+                    '"definitions":[]}'
+                }
+            }
+        ],
     }
     replies = iter(
         (httpx.Response(200, json=valid), httpx.Response(503), httpx.Response(200, json=valid))

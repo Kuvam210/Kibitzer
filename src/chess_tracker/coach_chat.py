@@ -11,10 +11,12 @@ from chess_tracker.coach import CoachPrompt
 MAX_OUTPUT_TOKENS = 512
 INSTRUCTIONS = (
     'Return JSON only: {"facts":["evidence ID"],"definitions":["note tag"]}. '
-    "Select up to eight supplied facts and order them as a helpful chess explanation. "
-    "Always include the first fact. Choose the scores and lines relevant to the move or "
-    "turning points in a summary. Include up to three supplied definitions only when a "
-    "selected fact has that motif. Use only the supplied IDs and no extra text or keys."
+    "Include all fact IDs with choice_for_ply null. These supply the played move, evaluation, "
+    "preferred moves in SAN, and reply moves in SAN for every position. "
+    "For each other choice_for_ply value select exactly one fact ID, including the uncertainty "
+    "fact when it is the only option. Prefer the consequence that best explains the evaluation "
+    "drop. Include up to three supplied definition tags when a selected fact uses that motif. "
+    "Use only supplied IDs and tags. Return no extra text or keys."
 )
 
 
@@ -25,7 +27,9 @@ def serialize_prompt(prompt: CoachPrompt) -> str:
 def messages(data: str, *, retry: bool) -> list[dict[str, str]]:
     instructions = INSTRUCTIONS
     if retry:
-        instructions += " The previous answer was rejected. Check every ID against this request."
+        instructions += (
+            " The previous answer was rejected. Check all required fact IDs and choices."
+        )
     return [{"role": "system", "content": instructions}, {"role": "user", "content": data}]
 
 
