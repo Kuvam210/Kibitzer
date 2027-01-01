@@ -173,7 +173,7 @@ A combined view of performance across imported platforms:
 
 ### 5. LLM coach
 
-The coach API explains stored moves and summarizes the tracked player's full game. It shows Stockfish's score change and preferred line, plus a reply from stored analysis when available. When the engine line supports a detected motif, the coach can include a short definition with a source. For a quiet position it can stick to the score and line. The ability to click a position on an analysis board and try an alternative move is planned for M7.
+The coach API explains stored moves and summarizes the tracked player's full game. Each explanation shows the played move, Stockfish's evaluation change and preferred move, and both continuations in SAN whenever a reply is possible. Kibitzer compares captures, checks, mating threats, material, and directly related pawn-structure changes. A short definition can accompany a supported finding. If the lines do not show why the move is worse, the coach says so. Trying alternatives on an analysis board is planned for M7.
 
 Start the server with the normal Windows or Linux command above. Substitute a stored game ID and ply in these PowerShell examples.
 

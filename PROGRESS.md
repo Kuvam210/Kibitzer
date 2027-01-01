@@ -145,3 +145,9 @@
 - Branched from the PR #10 merge on `main`. Added a Groq adapter with a configurable model, a durable request and token ledger, and a cache of accepted responses. The coach retains the same claim guard and template fallback.
 - The private A/B reviewer can resume with the same sample and model. It publishes the blinded sheet and separate key after every answer passes the guard, and reports the fallback rate across resumes.
 - The local offline suite passed with 156 tests and 5 opt-in live checks skipped. Mocked Groq responses exercised throttling, claim validation, model identity, and resuming an interrupted review. The owner requested one live explanation for approval before running the 30-position review.
+
+## 2027-01-02 — Coach continuation and consequence checks
+
+- Required both legal SAN continuations and the mover's evaluation change in each result. The coach compares consequences from the two lines and explicitly reports when the short variations cannot explain the score drop. The template uses the same evidence.
+- Added a synthetic `Qxf4` regression and repeated the rejection check against the original local position. Tests also cover material accounting, mate, a comparative pawn feature, missing replies, and a terminal move.
+- With the stricter evidence, 2 of the 50 usable private tune positions currently offer a grounded glossary definition. Cases without a definition cannot measure the effect of notes in the planned review.

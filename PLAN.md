@@ -50,7 +50,7 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` Evidence-bound explanations — reject unknown IDs, unsupported definitions, and free text. Retry once and log rejections and template fallbacks. Test that missing engine evidence never reaches the provider.
 - [x] `done` Summaries and usage controls — whole-game summaries use the tracked player's engine records. Paid requests reserve against a persistent UTC daily cap before dispatch.
 - [ ] `blocked` Human coach evaluation — the mock ran 30 protected tune positions with and without retrieved notes. The paired review is ready for the owner to mark errors. Report the returned counts after review.
-- [ ] `blocked` M5 gate — license review and grounding checks are verified. Run one Groq free-plan explanation, then await owner approval before generating the 30-position live review. Human marking and CI are required for acceptance.
+- [ ] `blocked` M5 gate — verify revised explanations with three live Groq examples before generating the 30-position live review. Human marking and CI are required for acceptance.
 
 ## M6 — Extra features
 - [ ] `todo` Opening repertoire — theory departure, line stats, and poor-position reporting from stored analysis.

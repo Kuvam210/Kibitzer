@@ -58,3 +58,5 @@ uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prio
 ```
 
 Both answers for every position must pass the claim guard and come from the configured model before the sheet and private key are written. The key records the model and provider for each answer. If the program is interrupted, throttled beyond its wait window, or has to fall back to a template, run the same command again after the limit resets or the issue is resolved. Keep the same database, tune sheet, seed, output path and model so the run can reuse its saved progress and accepted answers. Use a fresh output path for a different model or sample. The reported fallback rate is the number of template results divided by answer attempts, including failed attempts across restarts and excluding already-recorded answers reused from cache. It is separate from the human factual-error rate.
+
+The key also records `notes_available`. A position with zero available notes receives the same evidence in both arms and cannot measure the effect of glossary notes.

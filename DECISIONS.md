@@ -1,5 +1,11 @@
 # Decisions
 
+## 2027-01-02 — Require the coach to compare the actual continuations
+
+The first live Groq answer for `Qxf4` passed the guard while leaving out both continuations and mentioning unrelated pawns. The guard now requires the played move and mover-relative evaluation, the preferred line, the reply line, and one approved consequence when the score drops. Python renders the accepted facts in board order using SAN. The template uses the same lines and evidence. When the played move ends the game, the coach states that there is no reply. For an older nonterminal position, the API can use the matching next stored position or ask the same Stockfish version at the recorded depth for the missing reply.
+
+The coach shows up to eight plies from the original position in each variation. It replays every shown move to record captures, checks, checkmate, mate-in-one replies to the first move, and ending material from the mover's side. A material comparison needs equal-length lines that ended with two quiet plies or reached a terminal position. The pawn comparison requires a new isolation or passed-pawn difference caused by the first move that is still visible at the end of the two lines. A glossary definition can accompany a selected consequence of the same kind. If the score drops and the available evidence supplies no supported reason, the answer says so.
+
 ## 2027-01-02 — Use Groq's free plan for the live coach review
 
 Groq exposes an OpenAI-compatible Chat Completions endpoint. I chose `openai/gpt-oss-20b` as the configurable `LLM_MODEL` default because it is a production model on the free plan with JSON Object Mode. I verified the model, endpoint and free-plan table on 2027-01-02. The published limits for this model are 10 requests per minute, 100 per day, 8,000 tokens per minute and 200,000 per day. Account-specific limits may be lower. When changing models, check JSON mode support and the account limits first, set `LLM_MODEL`, and lower the `GROQ_*` limits as needed. [Model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b) · [Compatibility](https://console.groq.com/docs/openai) · [Rate limits](https://console.groq.com/docs/rate-limits)
