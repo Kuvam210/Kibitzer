@@ -150,4 +150,5 @@
 
 - Required both legal SAN continuations and the mover's evaluation change in each result. The coach compares consequences from the two lines and explicitly reports when the short variations cannot explain the score drop. The template uses the same evidence.
 - Added a synthetic `Qxf4` regression and repeated the rejection check against the original local position. Tests also cover material accounting, mate, a comparative pawn feature, missing replies, and a terminal move.
+- Local validation finished with 163 tests passed and 5 opt-in checks skipped. Ruff, mypy, pip-audit, and pre-commit passed. In the three live Groq examples, one answer needed a guard retry and all three were accepted with zero template fallbacks. Two cases came from the private tune set and one was a constructed pawn ending evaluated by Stockfish 19 at depth 20.
 - With the stricter evidence, 2 of the 50 usable private tune positions currently offer a grounded glossary definition. Cases without a definition cannot measure the effect of notes in the planned review.
