@@ -1,3 +1,4 @@
+import csv
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from chess_tracker import analytics_api, coach_api
 from chess_tracker.app import app, create_app
 from chess_tracker.coach import Coach, build_prompt
+from chess_tracker.coach_eval import generate_review
 from chess_tracker.coach_provider import OpenAICoachProvider, UsageLedger
 from chess_tracker.config import Settings
 from chess_tracker.models import CoachUsage, Game
@@ -129,4 +131,33 @@ def test_concurrent_paid_requests_share_the_same_daily_cap(coach_db: tuple[str, 
     assert not ledger.reserve(1)
     tomorrow = datetime(2027, 1, 2, tzinfo=UTC)
     assert UsageLedger(engine, 1000, clock=lambda: tomorrow).reserve(1000)
+    engine.dispose()
+
+
+def test_review_pairs_the_same_tune_position_and_leaves_human_fields_blank(
+    coach_db: tuple[str, int], tmp_path: Path
+) -> None:
+    url, _ = coach_db
+    engine = create_engine(url)
+    input_sheet, output = tmp_path / "tune.csv", tmp_path / "review.csv"
+    with input_sheet.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(("split", "fen"))
+        writer.writerow(("heldout", fork_position().fen))
+    with Session(engine) as session:
+        with pytest.raises(ValueError, match="only 0 usable"):
+            generate_review(session, input_sheet, output, limit=1, engine_version="19", depth=20)
+        assert not output.exists()
+        with input_sheet.open("a", newline="", encoding="utf-8") as handle:
+            csv.writer(handle).writerow(("tune", fork_position().fen))
+        assert (
+            generate_review(session, input_sheet, output, limit=1, engine_version="19", depth=20)
+            == 1
+        )
+    with output.open(encoding="utf-8", newline="") as handle:
+        row = next(csv.DictReader(handle))
+    assert row["errors_a"] == row["errors_b"] == row["preferred"] == row["notes"] == ""
+    assert "Nc7+" in row["answer_a"] and "Nc7+" in row["answer_b"]
+    assert sorted("CC BY-SA" in row[column] for column in ("answer_a", "answer_b")) == [False, True]
+    assert output.with_suffix(".key.csv").exists()
     engine.dispose()
