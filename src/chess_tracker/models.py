@@ -125,6 +125,16 @@ class MoveAnalysis(Base):
     analysis: Mapped[GameAnalysis] = relationship(back_populates="moves")
 
 
+class CoachUsage(Base):
+    """One paid request reservation, including retries and ambiguous failures."""
+
+    __tablename__ = "coach_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_day: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    reserved_microusd: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class ImportCursor(Base):
     """The last successful synchronization point for one platform account."""
 

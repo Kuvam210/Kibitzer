@@ -1,8 +1,10 @@
 """Validated environment configuration for the application."""
 
+from decimal import Decimal
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_ANALYSIS_DEPTH = 16
@@ -18,9 +20,9 @@ class Settings(BaseSettings):
     analysis_depth: int = Field(default=DEFAULT_ANALYSIS_DEPTH, ge=1, le=40)
     user_timezone: str = "UTC"
     import_user_agent: str = "ChessTracker/0.0.1 (contact: set-your-email@example.com)"
-    llm_provider: str = "mock"
-    llm_api_key: str | None = None
-    llm_daily_budget_usd: float = Field(default=0, ge=0)
+    llm_provider: Literal["mock", "openai"] = "mock"
+    llm_api_key: SecretStr | None = None
+    llm_daily_budget_usd: Decimal = Field(default=Decimal("0"), ge=0, allow_inf_nan=False)
 
 
 @lru_cache
