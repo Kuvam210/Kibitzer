@@ -76,7 +76,9 @@ def test_save_games_repairs_external_id_for_identical_existing_pgn(
         assert save_games(session, "chesscom", "Player_A", [original]) == 1
         session.commit()
 
-        canonical = replace(original, external_id="chesscom-canonical-id")
+        canonical = replace(
+            original, external_id="chesscom-canonical-id", legacy_external_id=original.external_id
+        )
         assert save_games(session, "chesscom", "Player_A", [canonical]) == 0
         session.commit()
         assert session.scalar(select(func.count()).select_from(Game)) == 1

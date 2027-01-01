@@ -90,6 +90,12 @@ def test_importer_uses_contact_user_agent_and_only_completed_archive_games() -> 
 
 
 def test_archive_game_urls_provide_distinct_ids_when_pgn_site_header_is_shared() -> None:
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from chess_tracker.database import save_games
+    from chess_tracker.models import Base, Game
+
     month = json.loads((FIXTURES / "chesscom_month.json").read_text(encoding="utf-8"))
     first = month["games"][0]
     second = dict(first)
@@ -97,6 +103,7 @@ def test_archive_game_urls_provide_distinct_ids_when_pgn_site_header_is_shared()
     month["games"].append(second)
     shared_pgn = first["pgn"].replace("123456789", "shared-id")
     month["games"][0]["pgn"] = shared_pgn
+    second["pgn"] = shared_pgn
 
     client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=month)))
     importer = ChessComImporter("ChessTracker test (contact: owner@example.org)", client=client)
@@ -104,7 +111,19 @@ def test_archive_game_urls_provide_distinct_ids_when_pgn_site_header_is_shared()
     batch = importer.fetch_archive("https://api.chess.com/pub/player/player_a/games/2026/11")
 
     assert [game.external_id for game in batch.games] == ["123456789", "222222222"]
+    assert batch.games[0].raw_pgn == batch.games[1].raw_pgn
     client.close()
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        assert save_games(session, "chesscom", "Player_A", batch.games[:1]) == 1
+        session.commit()
+        assert save_games(session, "chesscom", "Player_A", batch.games) == 1
+        session.commit()
+        assert save_games(session, "chesscom", "Player_A", batch.games) == 0
+        assert set(session.scalars(select(Game.external_id))) == {"123456789", "222222222"}
+    engine.dispose()
 
 
 def test_importer_retries_rate_limits_with_backoff() -> None:
@@ -174,7 +193,9 @@ def test_limited_sync_stops_at_newest_archive_and_later_sync_imports_older_archi
         if request.url.path.endswith("/archives"):
             return httpx.Response(200, json=archives)
         if request.url.path.endswith("/2026/12"):
-            return httpx.Response(200, json=newest_month)
+            if request.headers.get("if-none-match") == '"december"':
+                return httpx.Response(304, headers={"ETag": '"december"'})
+            return httpx.Response(200, json=newest_month, headers={"ETag": '"december"'})
         return httpx.Response(200, json=month)
 
     engine = create_engine("sqlite://")
@@ -188,11 +209,14 @@ def test_limited_sync_stops_at_newest_archive_and_later_sync_imports_older_archi
         assert session.scalars(select(Game.external_id)).all() == ["555555555"]
         assert session.scalars(select(ArchiveState.archive_url)).all() == [archives["archives"][1]]
 
+        repeat = sync_chesscom_user("Player_A", session, importer, max_games=1)
+        assert (repeat.fetched_games, repeat.inserted_games, repeat.requested_archives) == (1, 0, 1)
+
         second = sync_chesscom_user("Player_A", session, importer)
         assert second.fetched_games == 1
         assert second.requested_archives == 1
         assert set(session.scalars(select(Game.external_id)).all()) == {"123456789", "555555555"}
     assert requests.count("/pub/player/player_a/games/2026/11") == 1
-    assert requests.count("/pub/player/player_a/games/2026/12") == 1
+    assert requests.count("/pub/player/player_a/games/2026/12") == 2
     client.close()
     engine.dispose()

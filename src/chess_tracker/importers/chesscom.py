@@ -174,7 +174,12 @@ class ChessComImporter:
                     match = re.fullmatch(r"/game/(?:live|daily)/([0-9]+)", parsed_url.path)
                     if parsed_url.hostname == "www.chess.com" and match:
                         game_id = match.group(1)
-                        parsed_games = [replace(game, external_id=game_id) for game in parsed_games]
+                        parsed_games = [
+                            replace(game, external_id=game_id, legacy_external_id=game.external_id)
+                            if game.external_id != game_id
+                            else game
+                            for game in parsed_games
+                        ]
                 games.extend(parsed_games)
         return ArchiveBatch(archive_url, games, response_etag, response_last_modified, False)
 
@@ -213,7 +218,8 @@ def sync_chesscom_user(
         inserted_games = 0
         requested_archives = 0
         for archive_url in archives_to_fetch:
-            previous = states.get(archive_url)
+            # A capped replay must count the newest games, even in a cached month.
+            previous = states.get(archive_url) if max_games is None else None
             batch = importer.fetch_archive(
                 archive_url,
                 etag=previous.etag if previous else None,
