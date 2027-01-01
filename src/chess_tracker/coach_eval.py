@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import random
 from dataclasses import replace
 from pathlib import Path
 
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
@@ -19,7 +21,8 @@ from chess_tracker.coach import (
     MockCoachProvider,
     build_prompt,
 )
-from chess_tracker.coach_provider import OpenAICoachProvider
+from chess_tracker.coach_chat import serialize_prompt
+from chess_tracker.coach_provider import coach_provider
 from chess_tracker.config import get_settings
 from chess_tracker.database import make_engine
 from chess_tracker.label_sheet import _position_key
@@ -83,6 +86,53 @@ def _answer(result: CoachResult) -> str:
     return " ".join([result.explanation, *definitions])
 
 
+class ReviewProgress(BaseModel):
+    fingerprint: str
+    completed: set[str] = Field(default_factory=set)
+    attempts: int = Field(default=0, ge=0)
+    fallbacks: int = Field(default=0, ge=0)
+
+    @classmethod
+    def load(
+        cls, path: Path, provider: CoachProvider, selected: list[CoachPrompt], seed: int
+    ) -> ReviewProgress:
+        digest = hashlib.sha256()
+        for part in ("groq-review-v1", provider.name, provider.model or "", str(seed)):
+            digest.update(part.encode() + b"\0")
+        for prompt in selected:
+            digest.update(serialize_prompt(prompt).encode() + b"\0")
+        fingerprint = digest.hexdigest()
+        if not path.exists():
+            return cls(fingerprint=fingerprint)
+        try:
+            checkpoint = cls.model_validate_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValidationError) as error:
+            raise ValueError("Review checkpoint is unreadable; use a new output path") from error
+        if checkpoint.fingerprint != fingerprint:
+            raise ValueError("The review checkpoint uses a different model or sample")
+        return checkpoint
+
+    def record(self, path: Path, answer_id: str, *, accepted: bool) -> None:
+        if accepted and answer_id in self.completed:
+            return
+        self.attempts += 1
+        if accepted:
+            self.completed.add(answer_id)
+        else:
+            self.fallbacks += 1
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(self.model_dump_json() + "\n", encoding="utf-8")
+        temporary.replace(path)
+
+    def report(self) -> None:
+        rate = self.fallbacks / self.attempts if self.attempts else 0
+        label = "fallback" if self.fallbacks == 1 else "fallbacks"
+        print(
+            f"Review fallback rate: {self.fallbacks} {label} in "
+            f"{self.attempts} answer attempts ({rate:.1%})."
+        )
+
+
 def generate_review(
     session: Session,
     tune_sheet: Path,
@@ -94,12 +144,15 @@ def generate_review(
     seed: int = 42,
     provider: CoachProvider | None = None,
     require_paid: bool = False,
+    require_live: bool = False,
 ) -> int:
     """Generate both conditions for each selected position without adding reviewer results."""
     if limit < 1:
         raise ValueError("Review limit must be positive")
     if require_paid and (provider is None or provider.name != "openai"):
         raise ValueError("A paid review requires OpenAI. Set LLM_PROVIDER=openai in .env.")
+    if require_live and (provider is None or provider.name not in {"groq", "openai"}):
+        raise ValueError("A live review requires LLM_PROVIDER=groq or LLM_PROVIDER=openai")
     key_path = output.with_suffix(".key.csv")
     if output.exists() or key_path.exists() or key_path == output:
         raise ValueError("Choose a new review output path")
@@ -113,7 +166,17 @@ def generate_review(
     available.sort(key=lambda prompt: not prompt.notes)
     selected = available[:limit]
     rng.shuffle(selected)
-    coach = Coach(provider or MockCoachProvider())
+    configured = provider or MockCoachProvider()
+    strict = require_paid or require_live or configured.name == "groq"
+    coach = Coach(configured)
+    progress_path = output.with_suffix(".progress.json")
+    progress = (
+        ReviewProgress.load(progress_path, configured, selected, seed)
+        if configured.name == "groq"
+        else None
+    )
+    if progress is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
     paired: list[tuple[CoachPrompt, list[tuple[str, CoachResult]]]] = []
     for number, prompt in enumerate(selected, start=1):
         variants = [("with_notes", prompt), ("without_notes", replace(prompt, notes=()))]
@@ -121,9 +184,15 @@ def generate_review(
         answers: list[tuple[str, CoachResult]] = []
         for name, variant in variants:
             answer = coach.explain(variant)
-            if require_paid and answer.provider != "openai":
+            accepted = answer.provider == configured.name and answer.model == configured.model
+            if progress is not None:
+                progress.record(progress_path, f"{number}:{name}", accepted=accepted)
+            if strict and not accepted:
+                if progress is not None:
+                    progress.report()
+                display_name = "Groq" if configured.name == "groq" else "OpenAI"
                 raise ValueError(
-                    f"Position {number} did not get a valid answer from OpenAI. "
+                    f"Position {number} did not get a valid answer from {display_name}. "
                     "Review files were not written."
                 )
             answers.append((name, answer))
@@ -160,6 +229,8 @@ def generate_review(
                 "notes_available",
                 "provider_a",
                 "provider_b",
+                "model_a",
+                "model_b",
                 "guard_rejections_a",
                 "guard_rejections_b",
             )
@@ -192,10 +263,14 @@ def generate_review(
                     len(prompt.notes),
                     a.provider,
                     b.provider,
+                    a.model,
+                    b.model,
                     a.guard_rejections,
                     b.guard_rejections,
                 )
             )
+    if progress is not None:
+        progress.report()
     return len(selected)
 
 
@@ -210,7 +285,7 @@ def main() -> None:
     parser.add_argument(
         "--use-configured-provider",
         action="store_true",
-        help="Require both answers to come from the configured OpenAI provider",
+        help="Require both answers to come from the configured Groq or OpenAI model",
     )
     args = parser.parse_args()
     settings = get_settings()
@@ -218,9 +293,7 @@ def main() -> None:
     try:
         provider: CoachProvider = MockCoachProvider()
         if args.use_configured_provider:
-            if settings.llm_provider != "openai":
-                raise ValueError("A paid review requires OpenAI. Set LLM_PROVIDER=openai in .env.")
-            provider = OpenAICoachProvider.from_settings(settings, engine)
+            provider = coach_provider(settings, engine)
         with Session(engine) as session:
             count = generate_review(
                 session,
@@ -231,13 +304,15 @@ def main() -> None:
                 limit=args.limit,
                 seed=args.seed,
                 provider=provider,
-                require_paid=args.use_configured_provider,
+                require_live=args.use_configured_provider,
             )
     except ValueError as error:
         parser.error(str(error))
     finally:
         engine.dispose()
-    print(f"Wrote {count} paired positions to {args.output} using {provider.name}.")
+    print(
+        f"Wrote {count} paired positions to {args.output} using {provider.model or provider.name}."
+    )
 
 
 if __name__ == "__main__":

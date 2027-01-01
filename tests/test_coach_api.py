@@ -17,6 +17,7 @@ from chess_tracker.coach import Coach, MockCoachProvider, build_prompt
 from chess_tracker.coach_eval import generate_review
 from chess_tracker.coach_provider import OpenAICoachProvider, UsageLedger
 from chess_tracker.config import Settings
+from chess_tracker.groq_provider import GroqCoachProvider
 from chess_tracker.models import CoachUsage, Game
 from test_coach import fork_position, profile
 
@@ -112,11 +113,12 @@ def test_budget_persists_on_restart_and_times_out_safely(coach_db: tuple[str, in
 def test_usage_migration_can_be_downgraded(coach_db: tuple[str, int]) -> None:
     url, _ = coach_db
     engine = create_engine(url)
-    assert "coach_usage" in inspect(engine).get_table_names()
+    provider_tables = {"coach_usage", "coach_groq_requests", "coach_groq_answers"}
+    assert provider_tables.issubset(inspect(engine).get_table_names())
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", url)
     command.downgrade(cfg, "0005_analysis_v2")
-    assert "coach_usage" not in inspect(engine).get_table_names()
+    assert provider_tables.isdisjoint(inspect(engine).get_table_names())
     assert "games" in inspect(engine).get_table_names()
     engine.dispose()
 
@@ -183,6 +185,7 @@ def test_paid_review_rejects_mock_and_does_not_publish_a_partial_template_sheet(
             ['{"facts":["p1-eval"],"definitions":[]}', '{"facts":["unknown"]}', "{}"]
         )
         scripted.name = "openai"
+        scripted.model = "gpt-5.6-luna"
         with pytest.raises(ValueError, match="answer from OpenAI"):
             generate_review(
                 session,
@@ -197,4 +200,60 @@ def test_paid_review_rejects_mock_and_does_not_publish_a_partial_template_sheet(
         assert len(scripted.requests) == 3
     assert not output.exists()
     assert not output.with_suffix(".key.csv").exists()
+    engine.dispose()
+
+
+def test_groq_review_resumes_a_pair_without_requerying_its_first_answer(
+    coach_db: tuple[str, int], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url, _ = coach_db
+    engine = create_engine(url)
+    tune, output = tmp_path / "tune.csv", tmp_path / "groq.csv"
+    with tune.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(("split", "fen"))
+        writer.writerow(("tune", fork_position().fen))
+    identity = "openai/gpt-oss-20b"
+    valid = {
+        "model": identity,
+        "choices": [{"message": {"content": '{"facts":["p1-eval"],"definitions":[]}'}}],
+    }
+    replies = iter(
+        (httpx.Response(200, json=valid), httpx.Response(503), httpx.Response(200, json=valid))
+    )
+    calls: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return next(replies)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client, Session(engine) as session:
+        config = Settings.model_validate({"llm_provider": "groq", "llm_api_key": "fixture-key"})
+
+        def run(provider_settings: Settings) -> int:
+            return generate_review(
+                session,
+                tune,
+                output,
+                engine_version="19",
+                depth=20,
+                limit=1,
+                provider=GroqCoachProvider.from_settings(provider_settings, engine, client=client),
+                require_live=True,
+            )
+
+        with pytest.raises(ValueError, match="valid answer from Groq"):
+            run(config)
+        assert not output.exists() and not output.with_suffix(".key.csv").exists()
+        changed = config.model_copy(update={"llm_model": "qwen/qwen3.8-27b"})
+        with pytest.raises(ValueError, match="different model or sample"):
+            run(changed)
+        assert run(config) == 1
+    assert len(calls) == 3
+    with output.with_suffix(".key.csv").open(encoding="utf-8", newline="") as handle:
+        row = next(csv.DictReader(handle))
+    assert {row["variant_a"], row["variant_b"]} == {"with_notes", "without_notes"}
+    assert row["provider_a"] == row["provider_b"] == "groq"
+    assert row["model_a"] == row["model_b"] == identity
+    assert "1 fallback in 3 answer attempts" in capsys.readouterr().out
     engine.dispose()

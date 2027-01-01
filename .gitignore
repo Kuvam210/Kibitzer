@@ -18,6 +18,8 @@ data/downloads/
 eval/label_sheet*.csv
 !eval/label_sheet.template.csv
 eval/coach_review*.csv
+eval/coach_review*.progress.json
+eval/coach_review*.progress.tmp
 stockfish*
 engine/
 dist/
