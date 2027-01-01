@@ -1,5 +1,11 @@
 # Decisions
 
+## 2027-01-02 — Use Groq's free plan for the live coach review
+
+Groq exposes an OpenAI-compatible Chat Completions endpoint. I chose `openai/gpt-oss-20b` as the configurable `LLM_MODEL` default because it is a production model on the free plan with JSON Object Mode. I verified the model, endpoint and free-plan table on 2027-01-02. The published limits for this model are 10 requests per minute, 100 per day, 8,000 tokens per minute and 200,000 per day. Account-specific limits may be lower. When changing models, check JSON mode support and the account limits first, set `LLM_MODEL`, and lower the `GROQ_*` limits as needed. [Model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b) · [Compatibility](https://console.groq.com/docs/openai) · [Rate limits](https://console.groq.com/docs/rate-limits)
+
+Groq uses rolling local request and token limits even when the USD budget is zero. SQLite reserves each HTTP attempt before sending it and records actual token usage when returned. On HTTP 429, a `Retry-After` delay is saved across restarts, with exponential delay when the header is absent. The review exits on a longer cooldown and can resume after it. The cache stores only proposals that pass the same claim guard, scoped to the model and complete prompt. The blind review exports only accepted answers from one model and puts the model, A/B assignment and guard counts in the private key. Template fallbacks are counted for the review even when they prevent export.
+
 ## 2027-01-02 — Ground coach output in approved evidence
 
 The coach will send structured Stockfish records and board observations to a provider. The provider chooses and orders evidence IDs and may request definitions for the observations it selected. Kibitzer renders those choices itself. This keeps every stated move, score, and board claim tied to the evidence and gives unsupported output a clear rejection path.

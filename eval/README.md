@@ -51,4 +51,10 @@ uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prio
 
 Keep the review CSV and the companion `.key.csv` under `data/raw/`. In the review, enter the number of factual errors in `errors_a` and `errors_b`, including zero for an answer you checked and found correct. Mark a preference if one answer is clearer, and explain any ambiguous calls in `notes`. Open the key after marking to see which answer could use definitions. The review is only complete after a person marks the sheet.
 
-The generator needs at least the requested number of usable tune positions. Use a new output filename for each run. Add `--use-configured-provider` after setting your OpenAI key and budget. This mode writes the sheet and separate key only after every position has two accepted answers from OpenAI. A mock or template answer stops the paid run.
+The generator needs at least the requested number of usable tune positions. For the real Groq review, run `uv run alembic upgrade head` and configure the Groq key and model in your local `.env` as described in the README. Set `LLM_DAILY_BUDGET_USD=0` for the free plan. One 30-position review needs 60 accepted answers, plus any retry requests. Run one review at a time.
+
+```powershell
+uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --seed 42 --output data/raw/coach_review.groq.csv --use-configured-provider
+```
+
+Both answers for every position must pass the claim guard and come from the configured model before the sheet and private key are written. The key records the model and provider for each answer. If the program is interrupted, throttled beyond its wait window, or has to fall back to a template, run the same command again after the limit resets or the issue is resolved. Keep the same database, tune sheet, seed, output path and model so the run can reuse its saved progress and accepted answers. Use a fresh output path for a different model or sample. The reported fallback rate is the number of template results divided by answer attempts, including failed attempts across restarts and excluding already-recorded answers reused from cache. It is separate from the human factual-error rate.

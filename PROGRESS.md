@@ -139,3 +139,9 @@
 - The personal API explains a stored move and summarizes the tracked player's game. It verifies Stockfish lines, detects board features, and retrieves nine attributed glossary definitions. Provider proposals can only select supplied facts and relevant definitions. The guard logs rejections, retries once, and uses an engine template if needed. The optional paid adapter reserves each request against a persistent UTC cap.
 - Verified both endpoints by running the server locally and calling them with the mock against stored depth-20 Stockfish analyses. The test suite had 143 passes and 5 skips. Ruff lint/format, mypy, and pip-audit passed. The migration tests cover up/down and concurrent paid reservations.
 - Generated 30 paired tune positions and 60 mock answers in `data/raw/coach_review.m5.csv`. All 30 had at least one retrieved definition available. The sheet and its key stay local. The human review is pending, and the paid provider needs an owner-supplied local API key and budget if we run a live check.
+
+## 2027-01-02 — Groq free-plan coach
+
+- Branched from the PR #10 merge on `main`. Added a Groq adapter with a configurable model, a durable request and token ledger, and a cache of accepted responses. The coach retains the same claim guard and template fallback.
+- The private A/B reviewer can resume with the same sample and model. It publishes the blinded sheet and separate key after every answer passes the guard, and reports the fallback rate across resumes.
+- The local offline suite passed with 156 tests and 5 opt-in live checks skipped. Mocked Groq responses exercised throttling, claim validation, model identity, and resuming an interrupted review. The owner requested one live explanation for approval before running the 30-position review.
