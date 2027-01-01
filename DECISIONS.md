@@ -1,5 +1,11 @@
 # Decisions
 
+## 2027-01-01 — Focus weakness review on positions where the result can still shift
+
+I exclude a flagged move from the weakness report and label-sheet sample when both evaluations exceed +5.00 or both fall below −5.00 from the mover's perspective. In the depth-20 audit, 190 of 596 flagged moves met that condition. This filter focuses review on costly moves in positions where there is more to learn about changes in the balance of the game. A move that crosses the threshold or flips the advantage stays eligible. The report shows the excluded count, and both entry points have an opt-in for the full set. Move labels, stored analysis, and tactical rules stay the same.
+
+The default seed and unfiltered sampling order recreate the original tune split before applying the filter. Position identity includes the board, side to move, castling rights, and en passant square. Repeated positions stay in one split. A private prior tune CSV can protect the original positions if the game pool grows or the engine profile changes. The requested tune fraction can grow when keeping those positions together.
+
 ## 2026-12-26 — Use multi-label rule-based weakness tags and capped evaluation-loss ranking
 
 - **Context:** M4 needs deterministic weakness detection from Stockfish evidence before any LLM coach or ML clustering is considered.

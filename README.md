@@ -40,6 +40,8 @@ After importing games and running the worker, I open `http://127.0.0.1:8000/` fo
 
 The dashboard API is `GET /api/analytics`. It accepts `start_date`, `end_date`, `platform`, `time_control`, `colour`, `timezone`, and an optional paired `engine_version` plus `depth`. Chart.js 4.5.1 is served from a local vendored copy; no chart assets load from a CDN and the page has no build step.
 
+The weakness report at `GET /api/weaknesses` excludes flagged moves when both evaluations are above +5.00 or both are below −5.00 from the player's perspective. It returns the number skipped in `excluded_decided_mistakes`. Use `?include_decided=true` to include those moves. The label sheet uses the same cutoff and accepts `--include-decided`. See [the labeling guide](eval/README.md) for how to preserve earlier tune rows.
+
 Common Linux jobs are `make setup`, `make run`, `make worker`, `make test`, `make lint`, and `make check`. On Windows, the table above gives their equivalents.
 
 ### Import and analyze your games on Windows

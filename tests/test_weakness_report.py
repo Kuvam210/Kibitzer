@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import random
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from chess_tracker import analytics_api
@@ -330,6 +332,117 @@ def test_weakness_api_on_demo_app_stays_isolated(
         # Either 200 from seeded demo or 503 if unseeded — never touches missing_url.
         assert resp.status_code in {200, 503}
     assert not (tmp_path / "does_not_exist.db").exists()
+
+
+@pytest.fixture
+def decided_db(seeded_db: tuple[Path, str]) -> str:
+    _path, url = seeded_db
+    engine = make_engine(url)
+    with Session(engine) as session:
+        analysis = session.scalars(
+            select(GameAnalysis).where(GameAnalysis.depth == 16).order_by(GameAnalysis.game_id)
+        ).first()
+        assert analysis is not None
+        for ply, before, after in (
+            (7, 800, 650),  # decisively ahead
+            (9, -650, -800),  # decisively behind
+            (11, 650, -650),  # changes the side with the advantage
+            (13, 650, 500),  # exactly +5.00
+            (15, -500, -650),  # exactly -5.00
+            (17, 650, 530),  # decisively ahead, disjoint opening position
+            (4, 800, 650),  # opponent's move
+        ):
+            session.add(
+                MoveAnalysis(
+                    analysis_id=analysis.id,
+                    ply=ply,
+                    fen=(
+                        "4k3/8/8/8/8/1P6/P7/4K3 w - - 0 1"
+                        if ply == 17
+                        else f"4k3/8/8/8/8/8/P7/4K3 w - - 0 {ply}"
+                    ),
+                    san="a3",
+                    uci="a2a3",
+                    best_line_uci=[],
+                    eval_before_cp=before,
+                    eval_after_cp=after,
+                    centipawn_loss=before - after,
+                    classification="mistake" if before - after <= 200 else "blunder",
+                    phase="opening",
+                    critical=True,
+                )
+            )
+        session.commit()
+    engine.dispose()
+    return url
+
+
+def test_decided_positions_are_excluded_and_counted_by_default(
+    decided_db: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(analytics_api, "get_settings", lambda: Settings(database_url=decided_db))
+    with TestClient(app) as client:
+        defaults = client.get("/api/weaknesses", params={"platform": "lichess"}).json()
+        inclusive = client.get(
+            "/api/weaknesses", params={"platform": "lichess", "include_decided": "true"}
+        ).json()
+        no_match = client.get("/api/weaknesses", params={"platform": "unknown"}).json()
+    assert (defaults["total_mistakes"], defaults["excluded_decided_mistakes"]) == (6, 3)
+    assert (inclusive["total_mistakes"], inclusive["excluded_decided_mistakes"]) == (9, 0)
+    assert inclusive["total_mistake_cp_lost"] - defaults["total_mistake_cp_lost"] == 420
+    assert defaults["filters"]["include_decided"] is False
+    assert inclusive["filters"]["include_decided"] is True
+    assert no_match["excluded_decided_mistakes"] == 0
+
+
+def test_label_sheet_filters_decided_and_preserves_original_tune_positions(
+    decided_db: str, tmp_path: Path
+) -> None:
+    output = tmp_path / "filtered.csv"
+    inclusive = tmp_path / "inclusive.csv"
+    engine = make_engine(decided_db)
+    with Session(engine) as session:
+        generate_label_sheet(session, output, seed=19)
+        generate_label_sheet(session, inclusive, include_decided=True)
+    engine.dispose()
+    with inclusive.open(encoding="utf-8") as stream:
+        all_rows = list(csv.DictReader(stream))
+    # The legacy sheet shuffled row indices, before either position grouping or filtering.
+    indices = list(range(len(all_rows)))
+    random.Random(42).shuffle(indices)
+    past_tune = {" ".join(all_rows[i]["fen"].split()[:4]) for i in indices[:5]}
+    with output.open(encoding="utf-8") as stream:
+        filtered = list(csv.DictReader(stream))
+    assert len(all_rows) == 10
+    assert len(filtered) == 7
+    assert {int(row["ply"]) for row in filtered}.isdisjoint({7, 9, 17})
+    assert {11, 13, 15} <= {int(row["ply"]) for row in filtered}
+    assert {row["split"] for row in filtered} == {"tune", "heldout"}
+    assert past_tune.isdisjoint(
+        " ".join(row["fen"].split()[:4]) for row in filtered if row["split"] == "heldout"
+    )
+
+
+def test_label_sheet_keeps_positions_from_prior_tune_files_out_of_heldout(
+    seeded_db: tuple[Path, str],
+    tmp_path: Path,
+) -> None:
+    _path, url = seeded_db
+    engine = make_engine(url)
+    output = tmp_path / "protected.csv"
+    prior = tmp_path / "prior.csv"
+    with Session(engine) as session:
+        with prior.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("split", "fen"))
+            for move in session.scalars(select(MoveAnalysis)):
+                # Clocks can differ when a board position reappears in a later game.
+                writer.writerow(("tune", " ".join(move.fen.split()[:4] + ["0", "10"])))
+        generate_label_sheet(session, output, prior_tune_sheets=(prior,))
+    engine.dispose()
+    with output.open(encoding="utf-8") as stream:
+        assert [row["split"] for row in csv.DictReader(stream)] == ["tune"] * 4
 
 
 def test_label_sheet_generator_creates_empty_human_label_columns(

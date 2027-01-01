@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from chess_tracker.analytics_api import _profile, _utc
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.review_scope import is_already_decided
 from chess_tracker.weaknesses import (
     NO_PATTERN_LABEL,
     PATTERN_LABELS,
@@ -108,6 +109,7 @@ def build_weakness_report(
     timezone_name: str = "UTC",
     engine_version: str | None = None,
     depth: int | None = None,
+    include_decided: bool = False,
 ) -> dict[str, Any]:
     """Return a ranked weakness report for a single completed engine profile."""
     user_zone = ZoneInfo(timezone_name)
@@ -119,6 +121,7 @@ def build_weakness_report(
         "time_control": time_control,
         "colour": colour,
         "timezone": timezone_name,
+        "include_decided": include_decided,
     }
     untagged_empty: dict[str, Any] = {
         "label": NO_PATTERN_LABEL,
@@ -136,6 +139,7 @@ def build_weakness_report(
             "ranking_loss_cap_cp": RANKING_LOSS_CAP_CP,
             "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
             "total_mistakes": 0,
+            "excluded_decided_mistakes": 0,
             "total_mistake_cp_lost": 0,
             "raw_total_mistake_cp_lost": 0,
             "top_n_coverage": {
@@ -189,6 +193,7 @@ def build_weakness_report(
             "ranking_loss_cap_cp": RANKING_LOSS_CAP_CP,
             "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
             "total_mistakes": 0,
+            "excluded_decided_mistakes": 0,
             "total_mistake_cp_lost": 0,
             "raw_total_mistake_cp_lost": 0,
             "top_n_coverage": {
@@ -230,6 +235,7 @@ def build_weakness_report(
     untagged_raw = 0
     untagged_examples: list[dict[str, Any]] = []
     total_mistakes = 0
+    excluded_decided_mistakes = 0
     total_capped = 0
     total_raw = 0
     mistake_records: list[tuple[int, set[str]]] = []
@@ -242,6 +248,9 @@ def build_weakness_report(
         if game.user_color == "black" and is_white_move:
             continue
         if game.user_color not in {"white", "black"}:
+            continue
+        if not include_decided and is_already_decided(move.eval_before_cp, move.eval_after_cp):
+            excluded_decided_mistakes += 1
             continue
 
         evidence = MoveEvidence(
@@ -334,6 +343,7 @@ def build_weakness_report(
         "ranking_loss_cap_cp": RANKING_LOSS_CAP_CP,
         "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
         "total_mistakes": total_mistakes,
+        "excluded_decided_mistakes": excluded_decided_mistakes,
         "total_mistake_cp_lost": total_capped,
         "raw_total_mistake_cp_lost": total_raw,
         "top_n_coverage": top_coverage,
