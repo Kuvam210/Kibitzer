@@ -8,8 +8,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from chess_tracker.analytics_api import get_session
-from chess_tracker.coach import Coach, CoachResult, MockCoachProvider, build_prompt
-from chess_tracker.coach_provider import OpenAICoachProvider
+from chess_tracker.coach import Coach, CoachResult, build_prompt
+from chess_tracker.coach_provider import coach_provider
 from chess_tracker.config import get_settings
 from chess_tracker.models import GameAnalysis, MoveAnalysis
 
@@ -54,13 +54,11 @@ def _explain(
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     settings = get_settings()
-    if settings.llm_provider == "mock":
-        return Coach(MockCoachProvider()).explain(prompt)
     bind = session.get_bind()
     if not isinstance(bind, Engine):
         bind = bind.engine
     try:
-        provider = OpenAICoachProvider.from_settings(settings, bind)
+        provider = coach_provider(settings, bind)
     except ValueError as error:
         raise HTTPException(503, str(error)) from error
     return Coach(provider).explain(prompt)

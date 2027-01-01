@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 import chess
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -68,6 +68,7 @@ class CoachResult:
     engine_version: str
     depth: int
     provider: str
+    model: str | None
     attempts: int
     guard_rejections: int
 
@@ -78,6 +79,9 @@ class ProviderUnavailable(Exception):
 
 class CoachProvider(Protocol):
     name: str
+
+    @property
+    def model(self) -> str | None: ...
 
     def complete(self, prompt: CoachPrompt, *, retry: bool) -> str: ...
 
@@ -238,7 +242,7 @@ def build_prompt(
     )
 
 
-def _validate(prompt: CoachPrompt, raw: str) -> _Proposal:
+def validate_proposal(prompt: CoachPrompt, raw: str) -> _Proposal:
     proposal = _Proposal.model_validate_json(raw)
     facts = {fact.id: fact for fact in prompt.facts}
     chosen = set(proposal.facts)
@@ -262,6 +266,7 @@ class MockCoachProvider:
     """Choose supported evidence locally, with optional scripted replies for tests."""
 
     name = "mock"
+    model: str | None = None
 
     def __init__(self, responses: Iterable[str] = ()) -> None:
         self._script = iter(responses)
@@ -294,7 +299,7 @@ class Coach:
     def __init__(self, provider: CoachProvider) -> None:
         self.provider = provider
 
-    def explain(self, prompt: CoachPrompt) -> CoachResult:
+    def explain(self, prompt: CoachPrompt, *, max_attempts: Literal[1, 2] = 2) -> CoachResult:
         if (
             not prompt.engine_name.casefold().startswith("stockfish")
             or not prompt.engine_version
@@ -305,34 +310,41 @@ class Coach:
         ):
             raise ValueError("Usable Stockfish evidence is required")
         rejected = 0
-        for attempt in (1, 2):
+        for attempt in range(1, max_attempts + 1):
             try:
                 raw = self.provider.complete(prompt, retry=attempt == 2)
             except ProviderUnavailable:
                 logger.warning("coach_provider_fallback provider=%s", self.provider.name)
                 return self._fallback(prompt, attempt, rejected)
             try:
-                proposal = _validate(prompt, raw)
+                proposal = validate_proposal(prompt, raw)
             except (ValidationError, ValueError):
                 rejected += 1
                 logger.warning(
                     "coach_guard_rejected provider=%s attempt=%d", self.provider.name, attempt
                 )
                 continue
-            return self._render(prompt, proposal, self.provider.name, attempt, rejected)
-        return self._fallback(prompt, 2, rejected)
+            return self._render(
+                prompt, proposal, self.provider.name, self.provider.model, attempt, rejected
+            )
+        return self._fallback(prompt, max_attempts, rejected)
 
     @classmethod
     def _fallback(cls, prompt: CoachPrompt, attempts: int, rejected: int) -> CoachResult:
         logger.info("coach_template_used guard_rejections=%d", rejected)
         template = [fact.id for fact in prompt.facts if fact.motif is None][:MAX_FACTS]
         return cls._render(
-            prompt, _Proposal(facts=template, definitions=[]), "template", attempts, rejected
+            prompt, _Proposal(facts=template, definitions=[]), "template", None, attempts, rejected
         )
 
     @staticmethod
     def _render(
-        prompt: CoachPrompt, proposal: _Proposal, provider: str, attempts: int, rejected: int
+        prompt: CoachPrompt,
+        proposal: _Proposal,
+        provider: str,
+        model: str | None,
+        attempts: int,
+        rejected: int,
     ) -> CoachResult:
         facts = {fact.id: fact for fact in prompt.facts}
         notes = {note.tag: note for note in prompt.notes}
@@ -346,6 +358,7 @@ class Coach:
             engine_version=prompt.engine_version,
             depth=prompt.depth,
             provider=provider,
+            model=model,
             attempts=attempts,
             guard_rejections=rejected,
         )

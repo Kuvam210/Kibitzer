@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
-from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,20 +12,14 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from chess_tracker.coach import CoachPrompt, ProviderUnavailable
+from chess_tracker.coach import CoachPrompt, CoachProvider, MockCoachProvider, ProviderUnavailable
+from chess_tracker.coach_chat import MAX_OUTPUT_TOKENS, messages, post_chat, serialize_prompt
 from chess_tracker.config import Settings
+from chess_tracker.groq_provider import GroqCoachProvider
 
 logger = logging.getLogger(__name__)
 MODEL = "gpt-5.6-luna"
 ENDPOINT = "https://api.openai.com/v1/chat/completions"
-MAX_OUTPUT_TOKENS = 512
-INSTRUCTIONS = (
-    'Return JSON only: {"facts":["evidence ID"],"definitions":["note tag"]}. '
-    "Select up to eight supplied facts and order them as a helpful chess explanation. "
-    "Always include the first fact. Choose the scores and lines relevant to the move or "
-    "turning points in a summary. Include up to three supplied definitions only when a "
-    "selected fact has that motif. Use only the supplied IDs and no extra text or keys."
-)
 
 
 class UsageLedger:
@@ -66,6 +58,7 @@ class UsageLedger:
 
 class OpenAICoachProvider:
     name = "openai"
+    model = MODEL
 
     def __init__(
         self, api_key: str, ledger: UsageLedger, *, client: httpx.Client | None = None
@@ -83,15 +76,10 @@ class OpenAICoachProvider:
         return cls(key, UsageLedger(engine, cap))
 
     def complete(self, prompt: CoachPrompt, *, retry: bool) -> str:
-        instructions = INSTRUCTIONS
-        if retry:
-            instructions += (
-                " The previous answer was rejected. Check every ID against this request."
-            )
-        data = json.dumps(asdict(prompt), separators=(",", ":"))
+        chat = messages(serialize_prompt(prompt), retry=retry)
         # Count input bytes as an upper estimate for text tokens, plus request framing.
         # Reserve $0.25/M input (covers cache writes) and $1.20/M output, rounded up.
-        input_bound = len(instructions.encode()) + len(data.encode()) + 512
+        input_bound = sum(len(message["content"].encode()) for message in chat) + 512
         cost = (input_bound * 25 + MAX_OUTPUT_TOKENS * 120 + 99) // 100
         if not self.ledger.reserve(cost):
             logger.warning("coach_budget_exhausted provider=%s", self.name)
@@ -102,18 +90,10 @@ class OpenAICoachProvider:
             "reasoning_effort": "none",
             "max_completion_tokens": MAX_OUTPUT_TOKENS,
             "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": instructions},
-                {"role": "user", "content": data},
-            ],
+            "messages": chat,
         }
         try:
-            headers = {"Authorization": f"Bearer {self.api_key}"}
-            if self.client is None:
-                with httpx.Client(timeout=20, trust_env=False) as client:
-                    response = client.post(ENDPOINT, headers=headers, json=body)
-            else:
-                response = self.client.post(ENDPOINT, headers=headers, json=body)
+            response = post_chat(self.client, ENDPOINT, self.api_key, body)
             response.raise_for_status()
             payload: dict[str, Any] = response.json()
             output = payload["choices"][0]["message"]["content"]
@@ -135,3 +115,12 @@ class OpenAICoachProvider:
             raise ProviderUnavailable("Paid coach response unavailable") from error
         # An empty, refused, or malformed response goes through the same output guard.
         return output if isinstance(output, str) else ""
+
+
+def coach_provider(settings: Settings, engine: Engine) -> CoachProvider:
+    """Build the provider selected by the local configuration."""
+    if settings.llm_provider == "groq":
+        return GroqCoachProvider.from_settings(settings, engine)
+    if settings.llm_provider == "openai":
+        return OpenAICoachProvider.from_settings(settings, engine)
+    return MockCoachProvider()

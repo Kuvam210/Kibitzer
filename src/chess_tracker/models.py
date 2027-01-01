@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -133,6 +134,28 @@ class CoachUsage(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     request_day: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
     reserved_microusd: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class GroqRequest(Base):
+    """One reserved Groq HTTP attempt and its token usage."""
+
+    __tablename__ = "coach_groq_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    requested_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    cooldown_until_ms: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+
+
+class GroqAnswer(Base):
+    """An accepted Groq proposal for a specific model and complete prompt."""
+
+    __tablename__ = "coach_groq_answers"
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class ImportCursor(Base):
