@@ -157,3 +157,8 @@
 
 - Started from the PR #11 merge. The private review can verify the original ordered sample with Stockfish before asking Groq for an explanation. It compares settled trades, extends when a promotion or unfinished exchange needs more plies, and checks reply threats against the actual continuation.
 - Ran depth, hash-size and warm-order controls on the four tune positions where the drop was uncertain. The review labels evaluations with an unconfirmed drop as unstable. The proposal to re-verify flagged scores in the analysis worker is recorded in DECISIONS.md.
+
+## 2027-01-02 — Persist independent flag verification
+
+- Added a resumable verification command with cold, equal-depth searches for saved flagged moves. Scores and settings are saved separately. The weakness report and coach count and omit unstable moves by default.
+- Verified the migration in both directions and exercised the persistence, dispute handling and reporting with fixtures. Timed a fixed-seed sample before starting the full local batch. Personal measurements and the existing label sheets stay local.

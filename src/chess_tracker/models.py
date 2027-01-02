@@ -7,6 +7,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -124,6 +125,32 @@ class MoveAnalysis(Base):
     mate_before: Mapped[int | None] = mapped_column(Integer)
     mate_after: Mapped[int | None] = mapped_column(Integer)
     analysis: Mapped[GameAnalysis] = relationship(back_populates="moves")
+    verifications: Mapped[list["MoveVerification"]] = relationship(cascade="all, delete-orphan")
+
+
+class MoveVerification(Base):
+    """Independent root-search evidence for a saved flag, versioned by verification policy."""
+
+    __tablename__ = "move_verifications"
+    __table_args__ = (
+        CheckConstraint("status IN ('confirmed', 'unstable')", name="ck_move_verification_status"),
+        Index("ix_move_verifications_policy_status", "policy_version", "status"),
+    )
+
+    move_id: Mapped[int] = mapped_column(
+        ForeignKey("move_analyses.id", ondelete="CASCADE"), primary_key=True
+    )
+    policy_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    engine_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(50), nullable=False)
+    hash_mb: Mapped[int] = mapped_column(Integer, nullable=False)
+    threads: Mapped[int] = mapped_column(Integer, nullable=False)
+    preferred_uci: Mapped[str | None] = mapped_column(String(10))
+    played_uci: Mapped[str] = mapped_column(String(10), nullable=False)
+    checks: Mapped[list[dict[str, int | None]]] = mapped_column(JSON, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CoachUsage(Base):

@@ -1,12 +1,18 @@
 # Decisions
 
+## 2027-01-02 — Re-verify saved flags as a separate analysis pass
+
+`verify_moves` checks every saved mistake and blunder, including either side of a completed game. It searches the recorded preferred and played moves at the saved depth plus two from the same starting position. Each candidate gets a cleared hash and the same engine identity, 32 MB hash and one thread. A rank reversal, gap below the existing mistake cutoff, or a different mate direction triggers another cold pair two plies deeper. If the first search disputed the flag, the flag is marked unstable even when the second search restores it. A flagged choice where the recorded preferred move is the played move cannot establish a difference and is also unstable.
+
+The separate versioned table preserves each score pair and its search settings. It allows an interrupted batch to resume and supports a future policy without replacing this result. This is an explicit follow-up command so normal analysis can still finish independently. The weakness report counts decided-position exclusions first and unstable exclusions second. Coach summaries exclude unstable moves and show the count. The exact private tune-replay command still reproduces its designated sample. The original classifier, thresholds, labels and label-sheet generator keep their existing behavior.
+
 ## 2027-01-02 — Verify coach evidence on the original tune sample
 
 The private review can replay the exact ordered cases from the prior sheet. It checks that every position is still in the tune split and matches the original stored Stockfish lines and scores before starting any new search. The normal coach and background analysis keep their existing entry points. The new review runs one-thread Stockfish at the saved depth plus two, with a fresh hash for each forced root move. It uses a separate CSV so the two sets of answers can be compared directly.
 
 The eight-ply display extends only for a late promotion with a verified counterpart in the other line or an unfinished capture sequence at the cutoff. Count a completed local exchange separately from a board-wide settled material gap. The reply probe checks for a legal capture or short mating threat after a hypothetical pass and compares it with the preferred branch. It skips positions in check and describes the actual response from the played line. If the deeper comparison fails to reproduce a gap of at least 75 cp, or the played and preferred moves coincide, the coach labels the evaluation unstable and omits explanatory consequences. The saved score and classification remain the source of the review sample.
 
-Proposed analysis follow-up for later review. For flagged moves, independently search the preferred and played root moves at the same deeper depth with a fixed Stockfish version, one thread and a cleared hash for each candidate. Repeat at a second depth when the comparison reverses, straddles the mistake threshold or disagrees about mate. Store the two scores and engine/search settings as verification provenance. Keep an unstable status separate from the original move label, and evaluate the effect on labeled data before considering automatic relabeling. This proposal is not part of the worker change set.
+The tune review led to the independent flagged-move verification pass described above. The original move label remains available for evaluation on human-labeled data before considering any automatic relabeling.
 
 ## 2027-01-02 — Review one Groq answer per tune position
 

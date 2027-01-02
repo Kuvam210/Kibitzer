@@ -20,7 +20,8 @@ from chess_tracker.coach_provider import OpenAICoachProvider, UsageLedger
 from chess_tracker.coach_verification import VerifiedEvidence
 from chess_tracker.config import Settings
 from chess_tracker.groq_provider import GroqCoachProvider
-from chess_tracker.models import CoachUsage, Game, GameAnalysis, MoveAnalysis
+from chess_tracker.models import CoachUsage, Game, GameAnalysis, MoveAnalysis, MoveVerification
+from chess_tracker.move_verification import POLICY_VERSION
 from test_coach import fork_position, profile
 from test_groq_provider import Clock
 
@@ -82,6 +83,68 @@ def test_mock_move_and_summary_endpoints(
         assert client.post(f"{path}/summary", params={"depth": 20}).status_code == 422
     with TestClient(create_app(demo_mode=True)) as client:
         assert client.post(f"{path}/summary").status_code == 404
+
+
+def test_coach_excludes_unstable_moves_and_shows_the_count(
+    coach_db: tuple[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, game_id = coach_db
+    database = create_engine(url)
+    with Session(database) as session:
+        game = session.get(Game, game_id)
+        assert game is not None
+        analysis = game.analyses[0]
+        for move in analysis.moves:
+            session.add(
+                MoveVerification(
+                    move_id=move.id,
+                    policy_version=POLICY_VERSION,
+                    status="unstable",
+                    reason="below_threshold",
+                    engine_name=analysis.engine_name,
+                    engine_version=analysis.engine_version,
+                    hash_mb=32,
+                    threads=1,
+                    preferred_uci="d5c7",
+                    played_uci=move.uci,
+                    checks=[
+                        {
+                            "depth": 22,
+                            "preferred_cp": 70,
+                            "played_cp": 60,
+                            "preferred_mate": None,
+                            "played_mate": None,
+                        },
+                    ],
+                )
+            )
+        second = fork_position()
+        second.ply = 3
+        analysis.moves.append(second)
+        session.commit()
+    database.dispose()
+    settings = Settings(database_url=url, llm_provider="mock")
+    provider = MockCoachProvider()
+    monkeypatch.setattr(analytics_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(coach_api, "get_settings", lambda: settings)
+    monkeypatch.setattr(coach_api, "coach_provider", lambda settings, bind: provider)
+    path = f"/api/coach/games/{game_id}"
+    with TestClient(app) as client:
+        blocked = client.post(f"{path}/moves/1")
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"]["excluded_unstable_moves"] == 1
+        assert not provider.requests
+
+        summary = client.post(f"{path}/summary").json()
+        assert summary["excluded_unstable_moves"] == 1
+        assert "Excluded 1 unstable move." in summary["explanation"]
+        assert [p.ply for p in provider.requests[-1].positions] == [3]
+
+        opt_in = client.post(f"{path}/moves/1", params={"include_unstable": True}).json()
+        assert opt_in["excluded_unstable_moves"] == 0
+        assert "evaluation is unstable" in opt_in["explanation"]
+        assert "+0.70" in opt_in["explanation"] and "+0.60" in opt_in["explanation"]
+        assert "fork" not in opt_in["explanation"].lower()
 
 
 def test_budget_persists_on_restart_and_times_out_safely(coach_db: tuple[str, int]) -> None:

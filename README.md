@@ -40,7 +40,7 @@ After importing games and running the worker, I open `http://127.0.0.1:8000/` fo
 
 The dashboard API is `GET /api/analytics`. It accepts `start_date`, `end_date`, `platform`, `time_control`, `colour`, `timezone`, and an optional paired `engine_version` plus `depth`. Chart.js 4.5.1 is served from a local vendored copy; no chart assets load from a CDN and the page has no build step.
 
-The weakness report at `GET /api/weaknesses` excludes flagged moves when both evaluations are above +5.00 or both are below −5.00 from the player's perspective. It returns the number skipped in `excluded_decided_mistakes`. Use `?include_decided=true` to include those moves. The label sheet uses the same cutoff and accepts `--include-decided`. See [the labeling guide](eval/README.md) for how to preserve earlier tune rows.
+The weakness report at `GET /api/weaknesses` excludes flagged moves when both evaluations are above +5.00 or both are below −5.00 from the player's perspective. It returns `excluded_decided_mistakes` and, among the remaining moves, `excluded_unstable_mistakes`. Use `?include_decided=true` and `?include_unstable=true` to include either group. The label-sheet generator uses the decided-position cutoff and accepts `--include-decided`. See [the labeling guide](eval/README.md) for how to preserve earlier tune rows.
 
 Common Linux jobs are `make setup`, `make run`, `make worker`, `make test`, `make lint`, and `make check`. On Windows, the table above gives their equivalents.
 
@@ -108,6 +108,18 @@ For a Chess.com import, I first replace the placeholder `IMPORT_USER_AGENT` in `
 
 I keep raw imported PGNs immutable and store derived evaluations separately. After imports, I run `uv run python -m chess_tracker.worker`; the worker stores each move's fixed-depth evaluation, best line, centipawn loss, classification, phase, critical-moment flag, and per-side game accuracy. `ANALYSIS_DEPTH` defaults to 16 and `STOCKFISH_PATH` selects the engine executable. Re-running the worker skips a game already analyzed with the same engine name, version, and depth. Importing through the CLI stores games in the database configured by `DATABASE_URL`.
 
+### Re-verify flagged moves
+
+After analyzing games, recheck the `mistake` and `blunder` rows at their saved engine profile. The commands below use depth 20 as the saved depth and 12 independent one-thread engines. Use the saved depth for your games and choose a worker count your machine can run comfortably.
+
+```powershell
+uv run alembic upgrade head
+uv run python -m chess_tracker.verify_moves --depth 20 --workers 12 --sample 32
+uv run python -m chess_tracker.verify_moves --depth 20 --workers 12
+```
+
+The sample saves its results and estimates the remaining runtime. The full command resumes from the remaining flagged moves. Each candidate starts from a cleared Stockfish hash and uses the saved depth plus two. A disputed flag gets another comparison two plies deeper. The verifier writes the scores, search settings, and confirmed or unstable status to a separate table. Original scores, labels and label sheets stay intact. Untested flags remain eligible until the verifier records an unstable status.
+
 ---
 
 ## The idea in short
@@ -174,6 +186,8 @@ A combined view of performance across imported platforms:
 ### 5. LLM coach
 
 The coach API explains stored moves and summarizes the tracked player's full game. Each explanation shows the played move, Stockfish's evaluation change and preferred move, and both continuations in SAN whenever a reply is possible. Kibitzer compares captures, checks, mating threats, material, and directly related pawn-structure changes. A short definition can accompany a supported finding. If the lines do not show why the move is worse, the coach says so. Trying alternatives on an analysis board is planned for M7.
+
+Coach summaries omit unstable evaluations and report `excluded_unstable_moves`. A direct request for an unstable move returns the exclusion count without calling the coach provider. Use `?include_unstable=true` to request the stored lines and an instability notice for that move.
 
 Start the server with the normal Windows or Linux command above. Substitute a stored game ID and ply in these PowerShell examples.
 

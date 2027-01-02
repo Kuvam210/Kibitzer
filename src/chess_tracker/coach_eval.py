@@ -28,7 +28,8 @@ from chess_tracker.config import get_settings
 from chess_tracker.database import make_engine
 from chess_tracker.groq_provider import GroqCoachProvider
 from chess_tracker.label_sheet import _position_key
-from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.models import Game, GameAnalysis, MoveAnalysis, MoveVerification
+from chess_tracker.review_scope import unstable_verification
 
 
 def _tune_keys(path: Path) -> set[str]:
@@ -45,9 +46,11 @@ def _tune_keys(path: Path) -> set[str]:
         return tune - heldout
 
 
-def _review_query(engine_version: str, depth: int) -> Select[tuple[int, str]]:
+def _review_query(
+    engine_version: str, depth: int, *, include_unstable: bool = False
+) -> Select[tuple[int, str]]:
     # Read only IDs and position keys until a row is known to be in tune.
-    return (
+    query = (
         select(MoveAnalysis.id, MoveAnalysis.fen)
         .join(GameAnalysis, MoveAnalysis.analysis_id == GameAnalysis.id)
         .join(Game, GameAnalysis.game_id == Game.id)
@@ -63,6 +66,11 @@ def _review_query(engine_version: str, depth: int) -> Select[tuple[int, str]]:
         )
         .order_by(MoveAnalysis.id)
     )
+    if not include_unstable:
+        query = query.where(
+            ~select(MoveVerification.move_id).where(unstable_verification()).exists()
+        )
+    return query
 
 
 def _prompts(
@@ -112,7 +120,7 @@ def _replay_positions(
         raise ValueError("The prior review contains repeated positions")
 
     ids: dict[str, list[int]] = {}
-    query = _review_query(engine_version, depth).where(
+    query = _review_query(engine_version, depth, include_unstable=True).where(
         MoveAnalysis.fen.in_([r["fen"] for r in rows])
     )
     for move_id, fen in session.execute(query):
