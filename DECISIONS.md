@@ -1,5 +1,11 @@
 # Decisions
 
+## 2027-01-02 — Review one Groq answer per tune position
+
+Only 2 of 50 usable tune positions have a glossary note supported by a difference between the lines. The other 48 would give the with-notes and without-notes arms identical inputs. Drop the A/B experiment and use a fixed-seed sample of 30 distinct tune positions from the owner's games. The private sheet contains one accepted answer from the configured Groq model per position. The owner marks factual error, usefulness and comments. Report fallbacks, claim-guard and rate-limit retries, and how often the verified lines leave the reason unclear. Human ratings remain pending until the sheet is marked.
+
+The coach now names the opponent's first reply in words and names the piece and square for every opponent capture shown in that continuation. It derives the capture square by replaying the move, including the pawn's actual square for en passant.
+
 ## 2027-01-02 — Require the coach to compare the actual continuations
 
 The first live Groq answer for `Qxf4` passed the guard while leaving out both continuations and mentioning unrelated pawns. The guard now requires the played move and mover-relative evaluation, the preferred line, the reply line, and one approved consequence when the score drops. Python renders the accepted facts in board order using SAN. The template uses the same lines and evidence. When the played move ends the game, the coach states that there is no reply. For an older nonterminal position, the API can use the matching next stored position or ask the same Stockfish version at the recorded depth for the missing reply.
@@ -10,7 +16,7 @@ The coach shows up to eight plies from the original position in each variation. 
 
 Groq exposes an OpenAI-compatible Chat Completions endpoint. I chose `openai/gpt-oss-20b` as the configurable `LLM_MODEL` default because it is a production model on the free plan with JSON Object Mode. I verified the model, endpoint and free-plan table on 2027-01-02. The published limits for this model are 10 requests per minute, 100 per day, 8,000 tokens per minute and 200,000 per day. Account-specific limits may be lower. When changing models, check JSON mode support and the account limits first, set `LLM_MODEL`, and lower the `GROQ_*` limits as needed. [Model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b) · [Compatibility](https://console.groq.com/docs/openai) · [Rate limits](https://console.groq.com/docs/rate-limits)
 
-Groq uses rolling local request and token limits even when the USD budget is zero. SQLite reserves each HTTP attempt before sending it and records actual token usage when returned. On HTTP 429, a `Retry-After` delay is saved across restarts, with exponential delay when the header is absent. The review exits on a longer cooldown and can resume after it. The cache stores only proposals that pass the same claim guard, scoped to the model and complete prompt. The blind review exports only accepted answers from one model and puts the model, A/B assignment and guard counts in the private key. Template fallbacks are counted for the review even when they prevent export.
+Groq uses rolling local request and token limits even when the USD budget is zero. SQLite reserves each HTTP attempt before sending it and records actual token usage when returned. On HTTP 429, a `Retry-After` delay is saved across restarts, with exponential delay when the header is absent. The review exits on a longer cooldown and can resume after it. The cache stores only proposals that pass the same claim guard, scoped to the model and complete prompt. The private review records the model and exports only accepted answers. Template fallbacks are counted even when they prevent export.
 
 ## 2027-01-02 — Ground coach output in approved evidence
 
@@ -46,7 +52,7 @@ The default seed and unfiltered sampling order recreate the original tune split 
 - **Options:** Ingest chess books broadly; rely on model knowledge alone; use only verified openly licensed or public-domain sources and retrieve short notes through motifs detected by project code.
 - **Choice:** Defer all knowledge-base collection and coach implementation until M5. Do not ingest copyrighted books. Candidate source families are Lichess puzzle theme data and opening database, Wikipedia/Wikibooks chess articles, and public-domain classics; each specific source must have its license and attribution requirements verified and recorded here before use. Create one short note per motif/principle, each with source attribution. Coach input will combine engine evaluation before/after and best line, features detected by our own code with python-chess, and only notes retrieved by those detected tags.
 - **Grounding rule:** Engine lines and detected features are the only support for move-specific claims. Notes define terms only. If no feature is detected, explain from engine evidence alone and keep the answer narrower. Do not use a general chess principle as the reason for a move unless the engine line supports it.
-- **Evaluation:** At M5, run at least 30 positions with and without retrieved notes and give the owner a review sheet to mark errors. Report the counts/results the owner returns; do not generate or imply human evaluation results before that review.
+- **Original evaluation plan:** Compare answers with and without retrieved notes on at least 30 positions. The 2027-01-02 single-answer decision supersedes this experiment. Report human evaluation results after the owner has marked the review sheet.
 - **Consequences:** The candidate sources are not yet approved for ingestion, and no coach code or note corpus is part of the current milestones. License review and the human evaluation are explicit M5 acceptance work.
 
 ## 2026-12-01 — Use SQLite for the first local version

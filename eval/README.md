@@ -43,20 +43,14 @@ Keep your filled `eval/label_sheet.csv` and `eval/label_sheet.provenance.csv` pr
 
 ## M5 coach review
 
-Use a prior tune snapshot or a generated label sheet as input. The coach review selects distinct tune positions and prepares two answers to the same position in a randomized order. One arm has access to definitions for detected motifs. The other sees the same engine data and board observations. The mock runs locally by default.
+The review uses a fixed seed to sample 30 distinct tune positions from the tracked player's completed games. It saves one accepted Groq answer and the Stockfish evidence for each position in a private CSV. If a position is also listed as held out, it is excluded.
+
+Run `uv run alembic upgrade head` and configure `LLM_PROVIDER=groq`, a local Groq key, and `LLM_DAILY_BUDGET_USD=0` in your private `.env` for the free plan.
 
 ```powershell
-uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --output data/raw/coach_review.csv
+uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --seed 42 --output data/raw/coach_review.groq.csv
 ```
 
-Keep the review CSV and the companion `.key.csv` under `data/raw/`. In the review, enter the number of factual errors in `errors_a` and `errors_b`, including zero for an answer you checked and found correct. Mark a preference if one answer is clearer, and explain any ambiguous calls in `notes`. Open the key after marking to see which answer could use definitions. The review is only complete after a person marks the sheet.
+Keep the sheet and its checkpoint under `data/raw/` and run one review at a time. In `factual_error`, enter `yes` if any factual claim is wrong or `no` if you checked the answer and found none. In `useful`, enter `yes`, `partly`, or `no` based on whether the answer helps you understand the mistake. Use `comment` to explain any errors or gaps.
 
-The generator needs at least the requested number of usable tune positions. For the real Groq review, run `uv run alembic upgrade head` and configure the Groq key and model in your local `.env` as described in the README. Set `LLM_DAILY_BUDGET_USD=0` for the free plan. One 30-position review needs 60 accepted answers, plus any retry requests. Run one review at a time.
-
-```powershell
-uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --seed 42 --output data/raw/coach_review.groq.csv --use-configured-provider
-```
-
-Both answers for every position must pass the claim guard and come from the configured model before the sheet and private key are written. The key records the model and provider for each answer. If the program is interrupted, throttled beyond its wait window, or has to fall back to a template, run the same command again after the limit resets or the issue is resolved. Keep the same database, tune sheet, seed, output path and model so the run can reuse its saved progress and accepted answers. Use a fresh output path for a different model or sample. The reported fallback rate is the number of template results divided by answer attempts, including failed attempts across restarts and excluding already-recorded answers reused from cache. It is separate from the human factual-error rate.
-
-The key also records `notes_available`. A position with zero available notes receives the same evidence in both arms and cannot measure the effect of glossary notes.
+Run the same command again if interrupted or after a cooldown ends. The checkpoint ties accepted answers to the sample and Groq model. The completed CSV appears once every position has an answer from that model. The run reports template fallbacks, claim-guard retries, HTTP 429 retries, total HTTP requests, and the fraction of accepted explanations where the lines show no clear reason. These counts describe the run. The human marks are needed to measure factual correctness and usefulness.

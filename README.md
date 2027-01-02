@@ -186,7 +186,7 @@ The API uses the latest completed analysis for the game by default. Pass `engine
 
 `LLM_PROVIDER=mock` is the offline default. For Groq's free plan, run `uv run alembic upgrade head`, then set `LLM_PROVIDER=groq`, your Groq `LLM_API_KEY`, and `LLM_DAILY_BUDGET_USD=0` in your private `.env`. `LLM_MODEL` defaults to `openai/gpt-oss-20b`. The default local limits are 10 requests per minute, 100 per day, 8,000 tokens per minute and 200,000 per day. Use the `GROQ_*` values in `.env.example` to lower them to match your account. [Groq free plan limits](https://console.groq.com/docs/rate-limits)
 
-Live providers receive the relevant chess positions and engine evidence. Kibitzer checks their responses and uses an engine template when it cannot get a valid answer. Groq requests are serial within a process. A local SQLite ledger tracks usage and cooldowns across restarts, and a cache keeps accepted answers available for an interrupted review. The optional OpenAI provider uses `LLM_PROVIDER=openai`, a separate key and a positive daily USD budget. [Private A/B review workflow](eval/README.md#m5-coach-review)
+Live providers receive the relevant chess positions and engine evidence. Kibitzer checks their responses and uses an engine template when it cannot get a valid answer. Groq requests are serial within a process. A local SQLite ledger tracks usage and cooldowns across restarts, and a cache keeps accepted answers available for an interrupted review. The optional OpenAI provider uses `LLM_PROVIDER=openai`, a separate key and a positive daily USD budget. [Private single-answer review workflow](eval/README.md#m5-coach-review)
 
 ### 6. Opening repertoire report
 - Shows where you leave known theory in each opening
