@@ -54,3 +54,9 @@ uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prio
 Keep the sheet and its checkpoint under `data/raw/` and run one review at a time. In `factual_error`, enter `yes` if any factual claim is wrong or `no` if you checked the answer and found none. In `useful`, enter `yes`, `partly`, or `no` based on whether the answer helps you understand the mistake. Use `comment` to explain any errors or gaps.
 
 Run the same command again if interrupted or after a cooldown ends. The checkpoint ties accepted answers to the sample and Groq model. The completed CSV appears once every position has an answer from that model. The run reports template fallbacks, claim-guard retries, HTTP 429 retries, total HTTP requests, and the fraction of accepted explanations where the lines show no clear reason. These counts describe the run. The human marks are needed to measure factual correctness and usefulness.
+
+To compare verified evidence against the original answers, supply the original sheet and a different output name. This checks the same ordered cases against the tune snapshot before running the local Stockfish verification. The verified sheet reports unstable evaluations separately from stable evaluations whose lines still lack a clear explanation.
+
+```powershell
+uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --replay-review data/raw/coach_review.groq.csv --engine-version 19 --depth 20 --limit 30 --output data/raw/coach_review.groq.verified.csv
+```

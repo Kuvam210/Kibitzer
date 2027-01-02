@@ -17,9 +17,10 @@ from chess_tracker.app import app, create_app
 from chess_tracker.coach import Coach, MockCoachProvider, build_prompt
 from chess_tracker.coach_eval import generate_review
 from chess_tracker.coach_provider import OpenAICoachProvider, UsageLedger
+from chess_tracker.coach_verification import VerifiedEvidence
 from chess_tracker.config import Settings
 from chess_tracker.groq_provider import GroqCoachProvider
-from chess_tracker.models import CoachUsage, Game
+from chess_tracker.models import CoachUsage, Game, GameAnalysis, MoveAnalysis
 from test_coach import fork_position, profile
 from test_groq_provider import Clock
 
@@ -285,4 +286,76 @@ def test_groq_review_resumes_and_reports_guard_and_rate_limit_retries(
     assert "HTTP 429 retries: 1" in report
     assert "Groq HTTP requests: 5" in report
     assert "No clear reason: 1/2" in report
+    engine.dispose()
+
+
+def test_replay_review_preserves_order_and_validates_all_rows_before_verification(
+    coach_db: tuple[str, int], tmp_path: Path
+) -> None:
+    url, game_id = coach_db
+    engine = create_engine(url)
+    source, prior, output = (tmp_path / name for name in ("tune.csv", "prior.csv", "new.csv"))
+    first, second = fork_position(), fork_position()
+    first_fen = first.fen
+    second_fen = second.fen.replace("/8/4K3", "/7P/4K3")
+    second.fen, second.ply = second_fen, 3
+    with Session(engine) as session:
+        game = session.get(Game, game_id)
+        assert game is not None
+        game.analyses[0].moves.append(second)
+        session.commit()
+    prior.write_text(
+        "case,fen,played_san,eval_before_cp,eval_after_cp,preferred_line_san,reply_line_san\n"
+        f"1,{second_fen},Ke2,500,50,Nc7+ Kd7 Nxa8,Ra2+\n"
+        f"2,{first_fen},Ke2,500,50,Nc7+ Kd7 Nxa8,Ra2+\n",
+        encoding="utf-8",
+    )
+    source.write_text(f"split,fen\ntune,{second_fen}\nheldout,{first_fen}\n", encoding="utf-8")
+    verified: list[str] = []
+
+    def verify(analysis: GameAnalysis, move: MoveAnalysis) -> VerifiedEvidence:
+        verified.append(move.fen)
+        return VerifiedEvidence(analysis.depth + 2, 500, 498, (), (), True)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        prompt = json.loads(payload["messages"][1]["content"])
+        ids = [fact["id"] for fact in prompt["facts"]]
+        return httpx.Response(
+            200,
+            json={
+                "model": GROQ_FIXTURE_MODEL,
+                "choices": [
+                    {"message": {"content": json.dumps({"facts": ids, "definitions": []})}}
+                ],
+            },
+        )
+
+    settings = Settings.model_validate({"llm_provider": "groq", "llm_api_key": "fixture-key"})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client, Session(engine) as session:
+        provider = GroqCoachProvider.from_settings(settings, engine, client=client)
+
+        def run() -> int:
+            return generate_review(
+                session,
+                source,
+                output,
+                provider=provider,
+                engine_version="19",
+                depth=20,
+                limit=2,
+                replay=prior,
+                verify=verify,
+            )
+
+        with pytest.raises(ValueError, match="outside the tune"):
+            run()
+        assert not verified and provider.http_requests == 0
+        source.write_text(f"split,fen\ntune,{second_fen}\ntune,{first_fen}\n", encoding="utf-8")
+        assert run() == 2
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["fen"] for row in rows] == verified == [second_fen, first_fen]
+    assert all("evaluation is unstable" in row["answer"] for row in rows)
+    assert all(row["verification_depth"] == "22" for row in rows)
     engine.dispose()
