@@ -34,6 +34,7 @@ class LineReason:
     kind: str
     text: str
     motif: str | None = None
+    moves: tuple[str, ...] = ()
 
 
 def _immediate_mates(board: chess.Board) -> tuple[str, ...]:
@@ -200,6 +201,8 @@ def compare_lines(
     best_end: chess.Board,
     played_end: chess.Board,
     newly_mated: bool,
+    *,
+    include_material: bool = True,
 ) -> list[LineReason]:
     """Offer only consequences that distinguish the candidates in the mover's favour."""
     if best_moves[0] == played_moves[0]:
@@ -249,7 +252,7 @@ def compare_lines(
     fork = _fork_reason(board, best_moves)
     if fork and not _fork_reason(board, played_moves):
         reasons.append(fork)
-    if len(best.san) == len(played.san) and best.settled and played.settled:
+    if include_material and len(best.san) == len(played.san) and best.settled and played.settled:
         gap = best.material_balance - played.material_balance
         if gap > 0:
             preferred_captures = Counter((c.mover, c.piece) for c in best.captures)

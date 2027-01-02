@@ -19,6 +19,7 @@ from chess_tracker.coach_lines import (
     describe_reply,
     line_consequences,
 )
+from chess_tracker.coach_verification import VerifiedEvidence
 from chess_tracker.models import GameAnalysis, MoveAnalysis
 from chess_tracker.thresholds import MATE_THRESHOLD_CP
 
@@ -125,6 +126,7 @@ def _position_facts(
     move: MoveAnalysis,
     following: MoveAnalysis | None,
     search_reply: Callable[[chess.Board], Sequence[str]] | None,
+    verified: VerifiedEvidence | None,
 ) -> tuple[PositionEvidence, list[Fact]]:
     try:
         board = chess.Board(move.fen)
@@ -138,12 +140,15 @@ def _position_facts(
             raise ValueError("Missing best line")
         after = board.copy()
         after.push(played)
-        stored_reply = move.refutation_line_uci
-        if not stored_reply and following is not None and following.fen == after.fen():
-            stored_reply = following.best_line_uci
-        if not stored_reply and not after.is_game_over() and search_reply is not None:
-            stored_reply = list(search_reply(after))
-        reply = _validated_line(after, (stored_reply or ())[: MAX_LINE_PLIES - 1])
+        if verified is not None and not verified.unstable:
+            best, reply = verified.preferred, verified.played[1:]
+        else:
+            stored_reply = move.refutation_line_uci
+            if not stored_reply and following is not None and following.fen == after.fen():
+                stored_reply = following.best_line_uci
+            if not stored_reply and not after.is_game_over() and search_reply is not None:
+                stored_reply = list(search_reply(after))
+            reply = _validated_line(after, (stored_reply or ())[: MAX_LINE_PLIES - 1])
         if not reply and not after.is_game_over():
             raise ValueError("Missing Stockfish reply line")
     except (ValueError, TypeError) as error:
@@ -184,6 +189,26 @@ def _position_facts(
         ),
         Fact(f"{prefix}-reply", reply_text, position.reply_line),
     ]
+    if verified is not None and verified.unstable:
+        if verified.before is None or verified.after is None:
+            detail = "The played move was also the preferred move in the saved analysis."
+        else:
+            fresh_before, fresh_after = (
+                _score(cp, mover) for cp in (verified.before, verified.after)
+            )
+            detail = (
+                f"At depth {verified.depth}, the preferred move scored {fresh_before} "
+                f"and the played move scored {fresh_after}. "
+                "The fresh comparison did not reproduce the saved drop."
+            )
+        facts.append(
+            Fact(
+                f"{prefix}-unstable",
+                f"The evaluation is unstable. {detail}",
+                choice_for_ply=move.ply,
+            )
+        )
+        return position, facts
     reasons = (
         compare_lines(
             board,
@@ -194,11 +219,26 @@ def _position_facts(
             best_end,
             played_end,
             move.eval_before_cp > -MATE_THRESHOLD_CP >= move.eval_after_cp,
+            include_material=verified is None,
         )
         if move.eval_after_cp < move.eval_before_cp
         else []
     )
-    if not reasons and move.eval_after_cp < move.eval_before_cp:
+    if verified is not None:
+        reasons.extend(verified.reasons)
+        if verified.threat is not None:
+            facts.append(
+                Fact(
+                    f"{prefix}-threat",
+                    verified.threat.text,
+                    (*verified.threat.moves, *position.reply_line),
+                )
+            )
+    if (
+        not reasons
+        and move.eval_after_cp < move.eval_before_cp
+        and not (verified and verified.threat)
+    ):
         reasons.append(
             LineReason(
                 "uncertain",
@@ -225,6 +265,7 @@ def build_prompt(
     include_notes: bool = True,
     summary: bool = False,
     search_reply: Callable[[chess.Board], Sequence[str]] | None = None,
+    verified: VerifiedEvidence | None = None,
 ) -> CoachPrompt:
     """Gather stored scores and legal continuations without PGNs or account metadata."""
     if (
@@ -238,6 +279,8 @@ def build_prompt(
     stats: GameStats | None = None
     facts: list[Fact] = []
     if summary:
+        if verified is not None:
+            raise ValueError("Verified evidence belongs to one position")
         stats = GameStats(
             len(moves),
             sum(move.classification == "mistake" for move in moves),
@@ -262,7 +305,7 @@ def build_prompt(
     )
     positions = []
     for move in ordered:
-        position, evidence = _position_facts(move, by_ply.get(move.ply + 1), search_reply)
+        position, evidence = _position_facts(move, by_ply.get(move.ply + 1), search_reply, verified)
         positions.append(position)
         facts.extend(evidence)
     motifs = {fact.motif for fact in facts}
