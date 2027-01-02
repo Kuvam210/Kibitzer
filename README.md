@@ -173,7 +173,7 @@ A combined view of performance across imported platforms:
 
 ### 5. LLM coach
 
-The coach API explains stored moves and summarizes the tracked player's full game. It shows Stockfish's score change and preferred line, plus a reply from stored analysis when available. When the engine line supports a detected motif, the coach can include a short definition with a source. For a quiet position it can stick to the score and line. The ability to click a position on an analysis board and try an alternative move is planned for M7.
+The coach API explains stored moves and summarizes the tracked player's full game. Each explanation shows the played move, Stockfish's evaluation change and preferred move, and both continuations in SAN whenever a reply is possible. Kibitzer compares captures, checks, mating threats, material, and directly related pawn-structure changes. A short definition can accompany a supported finding. If the lines do not show why the move is worse, the coach says so. Trying alternatives on an analysis board is planned for M7.
 
 Start the server with the normal Windows or Linux command above. Substitute a stored game ID and ply in these PowerShell examples.
 
@@ -184,7 +184,9 @@ Invoke-RestMethod -Method Post 'http://127.0.0.1:8000/api/coach/games/1/summary'
 
 The API uses the latest completed analysis for the game by default. Pass `engine_version` and `depth` together to choose another profile. Use `include_notes=false` for the explanation without glossary definitions. The response includes the engine profile, evidence used, and any guard rejections.
 
-`LLM_PROVIDER=mock` is the offline default. For the optional OpenAI provider, apply `uv run alembic upgrade head`, then set `LLM_PROVIDER=openai`, `LLM_API_KEY`, and a positive `LLM_DAILY_BUDGET_USD` in your private `.env`. Paid calls send the relevant chess positions and engine evidence to OpenAI. Kibitzer reserves room under the daily cap before each request and uses an engine template if the provider becomes unavailable. See [the private coach review workflow](eval/README.md#m5-coach-review).
+`LLM_PROVIDER=mock` is the offline default. For Groq's free plan, run `uv run alembic upgrade head`, then set `LLM_PROVIDER=groq`, your Groq `LLM_API_KEY`, and `LLM_DAILY_BUDGET_USD=0` in your private `.env`. `LLM_MODEL` defaults to `openai/gpt-oss-20b`. The default local limits are 10 requests per minute, 100 per day, 8,000 tokens per minute and 200,000 per day. Use the `GROQ_*` values in `.env.example` to lower them to match your account. [Groq free plan limits](https://console.groq.com/docs/rate-limits)
+
+Live providers receive the relevant chess positions and engine evidence. Kibitzer checks their responses and uses an engine template when it cannot get a valid answer. Groq requests are serial within a process. A local SQLite ledger tracks usage and cooldowns across restarts, and a cache keeps accepted answers available for an interrupted review. The optional OpenAI provider uses `LLM_PROVIDER=openai`, a separate key and a positive daily USD budget. [Private single-answer review workflow](eval/README.md#m5-coach-review)
 
 ### 6. Opening repertoire report
 - Shows where you leave known theory in each opening

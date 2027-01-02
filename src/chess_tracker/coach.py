@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 import chess
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from chess_tracker.coach_concepts import NOTES, ConceptNote
-from chess_tracker.coach_features import detect_observations
+from chess_tracker.coach_lines import (
+    LineConsequences,
+    LineReason,
+    compare_lines,
+    describe_reply,
+    line_consequences,
+)
 from chess_tracker.models import GameAnalysis, MoveAnalysis
 from chess_tracker.thresholds import MATE_THRESHOLD_CP
 
 logger = logging.getLogger(__name__)
 MAX_LINE_PLIES = 8
-MAX_FACTS = 8
+MAX_FACTS = 13
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,8 @@ class PositionEvidence:
     eval_after_cp: int
     best_line: tuple[str, ...]
     reply_line: tuple[str, ...]
+    preferred: LineConsequences
+    played_line: LineConsequences
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,7 @@ class Fact:
     text: str
     moves: tuple[str, ...] = ()
     motif: str | None = None
+    choice_for_ply: int | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +77,7 @@ class CoachResult:
     engine_version: str
     depth: int
     provider: str
+    model: str | None
     attempts: int
     guard_rejections: int
 
@@ -78,6 +88,9 @@ class ProviderUnavailable(Exception):
 
 class CoachProvider(Protocol):
     name: str
+
+    @property
+    def model(self) -> str | None: ...
 
     def complete(self, prompt: CoachPrompt, *, retry: bool) -> str: ...
 
@@ -108,7 +121,11 @@ def _validated_line(board: chess.Board, values: Sequence[str]) -> tuple[chess.Mo
     return tuple(line)
 
 
-def _position_facts(move: MoveAnalysis) -> tuple[PositionEvidence, list[Fact]]:
+def _position_facts(
+    move: MoveAnalysis,
+    following: MoveAnalysis | None,
+    search_reply: Callable[[chess.Board], Sequence[str]] | None,
+) -> tuple[PositionEvidence, list[Fact]]:
     try:
         board = chess.Board(move.fen)
         if not board.is_valid():
@@ -121,9 +138,20 @@ def _position_facts(move: MoveAnalysis) -> tuple[PositionEvidence, list[Fact]]:
             raise ValueError("Missing best line")
         after = board.copy()
         after.push(played)
-        reply = _validated_line(after, move.refutation_line_uci or ())
+        stored_reply = move.refutation_line_uci
+        if not stored_reply and following is not None and following.fen == after.fen():
+            stored_reply = following.best_line_uci
+        if not stored_reply and not after.is_game_over() and search_reply is not None:
+            stored_reply = list(search_reply(after))
+        reply = _validated_line(after, (stored_reply or ())[: MAX_LINE_PLIES - 1])
+        if not reply and not after.is_game_over():
+            raise ValueError("Missing Stockfish reply line")
     except (ValueError, TypeError) as error:
-        raise ValueError(f"Unusable Stockfish evidence at ply {move.ply}") from error
+        raise ValueError(f"Unusable Stockfish evidence at ply {move.ply}. {error}.") from error
+
+    played_moves = (played, *reply)
+    preferred, best_end = line_consequences(board, best)
+    played_line, played_end = line_consequences(board, played_moves)
 
     position = PositionEvidence(
         ply=move.ply,
@@ -133,54 +161,60 @@ def _position_facts(move: MoveAnalysis) -> tuple[PositionEvidence, list[Fact]]:
         eval_after_cp=move.eval_after_cp,
         best_line=tuple(m.uci() for m in best),
         reply_line=tuple(m.uci() for m in reply),
+        preferred=preferred,
+        played_line=played_line,
     )
     prefix = f"p{move.ply}"
     mover = chess.COLOR_NAMES[board.turn].title()
     before, later = (_score(cp, mover) for cp in (move.eval_before_cp, move.eval_after_cp))
+    reply_text = describe_reply(chess.COLOR_NAMES[after.turn], played_line)
+    if reply:
+        reply_text += f" The reply line is {after.variation_san(reply)}."
     facts = [
         Fact(
             f"{prefix}-eval",
-            f"At ply {move.ply}, {mover} played {board.san(played)}. "
-            f"Stockfish's evaluation for {mover} went from {before} to {later}.",
+            f"{mover} played {played_line.san[0]}, and Stockfish's evaluation "
+            f"for {mover} went from {before} to {later}.",
             (position.played,),
         ),
         Fact(
             f"{prefix}-best",
-            f"Stockfish's preferred line at ply {move.ply} is {board.variation_san(best)}.",
+            f"Stockfish preferred {board.variation_san(best)}.",
             position.best_line,
         ),
+        Fact(f"{prefix}-reply", reply_text, position.reply_line),
     ]
-    if reply:
-        facts.append(
-            Fact(
-                f"{prefix}-reply",
-                f"After {board.san(played)}, "
-                f"the stored reply line is {after.variation_san(reply)}.",
-                position.reply_line,
+    reasons = (
+        compare_lines(
+            board,
+            best,
+            played_moves,
+            preferred,
+            played_line,
+            best_end,
+            played_end,
+            move.eval_before_cp > -MATE_THRESHOLD_CP >= move.eval_after_cp,
+        )
+        if move.eval_after_cp < move.eval_before_cp
+        else []
+    )
+    if not reasons and move.eval_after_cp < move.eval_before_cp:
+        reasons.append(
+            LineReason(
+                "uncertain",
+                "These continuations do not show a clear reason for the lower evaluation.",
             )
         )
-    if move.eval_before_cp > -MATE_THRESHOLD_CP >= move.eval_after_cp:
-        facts.append(
-            Fact(
-                f"{prefix}-mate",
-                f"After {board.san(played)}, Stockfish sees a forced mate against {mover}.",
-                (position.played,),
-                "king_safety",
-            )
+    facts.extend(
+        Fact(
+            f"{prefix}-{reason.kind}",
+            reason.text,
+            (*position.best_line, position.played, *position.reply_line),
+            reason.motif,
+            move.ply,
         )
-    for label, start, line, ucis in (
-        ("preferred", board, best, position.best_line),
-        ("reply", after, reply, position.reply_line),
-    ):
-        for feature in detect_observations(start.copy(), line):
-            facts.append(
-                Fact(
-                    f"{prefix}-{label}-{feature.tag}",
-                    f"{label.title()} line at ply {move.ply}. {feature.text}",
-                    ucis,
-                    feature.tag,
-                )
-            )
+        for reason in reasons
+    )
     return position, facts
 
 
@@ -190,6 +224,7 @@ def build_prompt(
     *,
     include_notes: bool = True,
     summary: bool = False,
+    search_reply: Callable[[chess.Board], Sequence[str]] | None = None,
 ) -> CoachPrompt:
     """Gather stored scores and legal continuations without PGNs or account metadata."""
     if (
@@ -220,9 +255,14 @@ def build_prompt(
         ordered = sorted(ranked[:3], key=lambda m: m.ply)
     elif len(moves) != 1:
         raise ValueError("One position is required for a move explanation")
+    by_ply = (
+        {move.ply: move for move in analysis.moves}
+        if any(not move.refutation_line_uci for move in ordered)
+        else {}
+    )
     positions = []
     for move in ordered:
-        position, evidence = _position_facts(move)
+        position, evidence = _position_facts(move, by_ply.get(move.ply + 1), search_reply)
         positions.append(position)
         facts.extend(evidence)
     motifs = {fact.motif for fact in facts}
@@ -238,16 +278,20 @@ def build_prompt(
     )
 
 
-def _validate(prompt: CoachPrompt, raw: str) -> _Proposal:
+def validate_proposal(prompt: CoachPrompt, raw: str) -> _Proposal:
     proposal = _Proposal.model_validate_json(raw)
     facts = {fact.id: fact for fact in prompt.facts}
     chosen = set(proposal.facts)
     if (
         len(chosen) != len(proposal.facts)
         or not chosen <= facts.keys()
-        or prompt.facts[0].id not in chosen
+        or any(f.id not in chosen for f in prompt.facts if f.choice_for_ply is None)
     ):
         raise ValueError("Proposal contains unsupported or missing evidence")
+    for position in prompt.positions:
+        choices = {f.id for f in prompt.facts if f.choice_for_ply == position.ply}
+        if choices and len(chosen & choices) != 1:
+            raise ValueError("Select one supported consequence for each position with choices")
     motifs = {facts[key].motif for key in chosen}
     allowed = {note.tag for note in prompt.notes if note.tag in motifs}
     if (
@@ -258,10 +302,24 @@ def _validate(prompt: CoachPrompt, raw: str) -> _Proposal:
     return proposal
 
 
+def default_facts(prompt: CoachPrompt) -> list[Fact]:
+    """Choose the required facts and the first supported consequence for each position."""
+    result = []
+    explained = set()
+    for fact in prompt.facts:
+        if fact.choice_for_ply is None:
+            result.append(fact)
+        elif fact.choice_for_ply not in explained:
+            result.append(fact)
+            explained.add(fact.choice_for_ply)
+    return result
+
+
 class MockCoachProvider:
     """Choose supported evidence locally, with optional scripted replies for tests."""
 
     name = "mock"
+    model: str | None = None
 
     def __init__(self, responses: Iterable[str] = ()) -> None:
         self._script = iter(responses)
@@ -272,15 +330,7 @@ class MockCoachProvider:
         scripted = next(self._script, None)
         if scripted is not None:
             return scripted
-        factual = [fact for fact in prompt.facts if fact.motif is None]
-        features = [fact for fact in prompt.facts if fact.motif is not None]
-        if prompt.stats is None:
-            selected = factual + features[:3]
-        else:
-            overview = factual[:1]
-            scores = [fact for fact in factual[1:] if fact.id.endswith("-eval")]
-            lines = [fact for fact in factual[1:] if fact.id.endswith("-best")]
-            selected = overview + scores + lines + features[:1]
+        selected = default_facts(prompt)
         motifs = {fact.motif for fact in selected}
         return json.dumps(
             {
@@ -294,7 +344,7 @@ class Coach:
     def __init__(self, provider: CoachProvider) -> None:
         self.provider = provider
 
-    def explain(self, prompt: CoachPrompt) -> CoachResult:
+    def explain(self, prompt: CoachPrompt, *, max_attempts: Literal[1, 2] = 2) -> CoachResult:
         if (
             not prompt.engine_name.casefold().startswith("stockfish")
             or not prompt.engine_version
@@ -305,47 +355,55 @@ class Coach:
         ):
             raise ValueError("Usable Stockfish evidence is required")
         rejected = 0
-        for attempt in (1, 2):
+        for attempt in range(1, max_attempts + 1):
             try:
                 raw = self.provider.complete(prompt, retry=attempt == 2)
             except ProviderUnavailable:
                 logger.warning("coach_provider_fallback provider=%s", self.provider.name)
                 return self._fallback(prompt, attempt, rejected)
             try:
-                proposal = _validate(prompt, raw)
+                proposal = validate_proposal(prompt, raw)
             except (ValidationError, ValueError):
                 rejected += 1
                 logger.warning(
                     "coach_guard_rejected provider=%s attempt=%d", self.provider.name, attempt
                 )
                 continue
-            return self._render(prompt, proposal, self.provider.name, attempt, rejected)
-        return self._fallback(prompt, 2, rejected)
+            return self._render(
+                prompt, proposal, self.provider.name, self.provider.model, attempt, rejected
+            )
+        return self._fallback(prompt, max_attempts, rejected)
 
     @classmethod
     def _fallback(cls, prompt: CoachPrompt, attempts: int, rejected: int) -> CoachResult:
         logger.info("coach_template_used guard_rejections=%d", rejected)
-        template = [fact.id for fact in prompt.facts if fact.motif is None][:MAX_FACTS]
+        template = [fact.id for fact in default_facts(prompt)]
         return cls._render(
-            prompt, _Proposal(facts=template, definitions=[]), "template", attempts, rejected
+            prompt, _Proposal(facts=template, definitions=[]), "template", None, attempts, rejected
         )
 
     @staticmethod
     def _render(
-        prompt: CoachPrompt, proposal: _Proposal, provider: str, attempts: int, rejected: int
+        prompt: CoachPrompt,
+        proposal: _Proposal,
+        provider: str,
+        model: str | None,
+        attempts: int,
+        rejected: int,
     ) -> CoachResult:
-        facts = {fact.id: fact for fact in prompt.facts}
         notes = {note.tag: note for note in prompt.notes}
-        evidence = tuple(facts[key] for key in proposal.facts)
+        selected = set(proposal.facts)
+        evidence = tuple(fact for fact in prompt.facts if fact.id in selected)
         return CoachResult(
             explanation=" ".join(fact.text for fact in evidence),
             definitions=tuple(notes[key] for key in proposal.definitions),
-            evidence_ids=tuple(proposal.facts),
+            evidence_ids=tuple(fact.id for fact in evidence),
             evidence=evidence,
             engine_name=prompt.engine_name,
             engine_version=prompt.engine_version,
             depth=prompt.depth,
             provider=provider,
+            model=model,
             attempts=attempts,
             guard_rejections=rejected,
         )

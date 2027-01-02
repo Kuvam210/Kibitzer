@@ -43,12 +43,14 @@ Keep your filled `eval/label_sheet.csv` and `eval/label_sheet.provenance.csv` pr
 
 ## M5 coach review
 
-Use a prior tune snapshot or a generated label sheet as input. The coach review selects distinct tune positions and prepares two answers to the same position in a randomized order. One arm has access to definitions for detected motifs. The other sees the same engine data and board observations. The mock runs locally by default.
+The review uses a fixed seed to sample 30 distinct tune positions from the tracked player's completed games. It saves one accepted Groq answer and the Stockfish evidence for each position in a private CSV. If a position is also listed as held out, it is excluded.
+
+Run `uv run alembic upgrade head` and configure `LLM_PROVIDER=groq`, a local Groq key, and `LLM_DAILY_BUDGET_USD=0` in your private `.env` for the free plan.
 
 ```powershell
-uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --output data/raw/coach_review.csv
+uv run python -m chess_tracker.coach_eval --tune-sheet data/raw/label_sheet.prior-tune.csv --engine-version 19 --depth 20 --limit 30 --seed 42 --output data/raw/coach_review.groq.csv
 ```
 
-Keep the review CSV and the companion `.key.csv` under `data/raw/`. In the review, enter the number of factual errors in `errors_a` and `errors_b`, including zero for an answer you checked and found correct. Mark a preference if one answer is clearer, and explain any ambiguous calls in `notes`. Open the key after marking to see which answer could use definitions. The review is only complete after a person marks the sheet.
+Keep the sheet and its checkpoint under `data/raw/` and run one review at a time. In `factual_error`, enter `yes` if any factual claim is wrong or `no` if you checked the answer and found none. In `useful`, enter `yes`, `partly`, or `no` based on whether the answer helps you understand the mistake. Use `comment` to explain any errors or gaps.
 
-The generator needs at least the requested number of usable tune positions. Use a new output filename for each run. Add `--use-configured-provider` after setting your OpenAI key and budget. This mode writes the sheet and separate key only after every position has two accepted answers from OpenAI. A mock or template answer stops the paid run.
+Run the same command again if interrupted or after a cooldown ends. The checkpoint ties accepted answers to the sample and Groq model. The completed CSV appears once every position has an answer from that model. The run reports template fallbacks, claim-guard retries, HTTP 429 retries, total HTTP requests, and the fraction of accepted explanations where the lines show no clear reason. These counts describe the run. The human marks are needed to measure factual correctness and usefulness.

@@ -2,20 +2,37 @@
 
 from typing import Annotated
 
+import chess
+import chess.engine
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from chess_tracker.analysis_jobs import engine_identity
 from chess_tracker.analytics_api import get_session
-from chess_tracker.coach import Coach, CoachResult, MockCoachProvider, build_prompt
-from chess_tracker.coach_provider import OpenAICoachProvider
+from chess_tracker.coach import Coach, CoachResult, build_prompt
+from chess_tracker.coach_provider import coach_provider
 from chess_tracker.config import get_settings
 from chess_tracker.models import GameAnalysis, MoveAnalysis
 
 router = APIRouter(prefix="/api/coach")
 DbSession = Annotated[Session, Depends(get_session)]
 Depth = Annotated[int | None, Query(ge=1, le=40)]
+
+
+def _search_reply(
+    board: chess.Board, analysis: GameAnalysis, stockfish_path: str
+) -> tuple[str, ...]:
+    try:
+        with chess.engine.SimpleEngine.popen_uci(stockfish_path) as engine:
+            if engine_identity(engine) != (analysis.engine_name, analysis.engine_version):
+                raise HTTPException(409, "A missing reply requires the same Stockfish version")
+            engine.configure({"Threads": 1})
+            result = engine.analyse(board, chess.engine.Limit(depth=analysis.depth))
+    except (OSError, chess.engine.EngineError, TimeoutError) as error:
+        raise HTTPException(503, "Stockfish could not fill the missing reply line") from error
+    return tuple(move.uci() for move in result.get("pv", ()))
 
 
 def _completed(
@@ -49,18 +66,22 @@ def _explain(
     *,
     summary: bool = False,
 ) -> CoachResult:
+    settings = get_settings()
     try:
-        prompt = build_prompt(analysis, moves, include_notes=include_notes, summary=summary)
+        prompt = build_prompt(
+            analysis,
+            moves,
+            include_notes=include_notes,
+            summary=summary,
+            search_reply=lambda board: _search_reply(board, analysis, settings.stockfish_path),
+        )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
-    settings = get_settings()
-    if settings.llm_provider == "mock":
-        return Coach(MockCoachProvider()).explain(prompt)
     bind = session.get_bind()
     if not isinstance(bind, Engine):
         bind = bind.engine
     try:
-        provider = OpenAICoachProvider.from_settings(settings, bind)
+        provider = coach_provider(settings, bind)
     except ValueError as error:
         raise HTTPException(503, str(error)) from error
     return Coach(provider).explain(prompt)

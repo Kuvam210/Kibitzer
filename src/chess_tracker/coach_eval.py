@@ -1,13 +1,14 @@
-"""Create a private paired coach review sheet from tune positions only."""
+"""Create a private single-answer Groq review from tune positions only."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import random
-from dataclasses import replace
 from pathlib import Path
 
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
@@ -16,12 +17,12 @@ from chess_tracker.coach import (
     CoachPrompt,
     CoachProvider,
     CoachResult,
-    MockCoachProvider,
     build_prompt,
 )
-from chess_tracker.coach_provider import OpenAICoachProvider
+from chess_tracker.coach_chat import serialize_prompt
 from chess_tracker.config import get_settings
 from chess_tracker.database import make_engine
+from chess_tracker.groq_provider import GroqCoachProvider
 from chess_tracker.label_sheet import _position_key
 from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
 
@@ -31,7 +32,13 @@ def _tune_keys(path: Path) -> set[str]:
         reader = csv.DictReader(handle)
         if not {"split", "fen"}.issubset(reader.fieldnames or ()):
             raise ValueError("The source sheet must have split and fen columns")
-        return {_position_key(row["fen"]) for row in reader if row["split"] == "tune"}
+        tune, heldout = set(), set()
+        for row in reader:
+            if row["split"] == "tune":
+                tune.add(_position_key(row["fen"]))
+            elif row["split"] == "heldout":
+                heldout.add(_position_key(row["fen"]))
+        return tune - heldout
 
 
 def _prompts(
@@ -83,6 +90,107 @@ def _answer(result: CoachResult) -> str:
     return " ".join([result.explanation, *definitions])
 
 
+class ReviewedAnswer(BaseModel):
+    text: str
+    no_clear_reason: bool
+
+
+class ReviewProgress(BaseModel):
+    fingerprint: str
+    answers: dict[int, ReviewedAnswer] = Field(default_factory=dict)
+    fallbacks: int = Field(default=0, ge=0)
+    claim_retries: int = Field(default=0, ge=0)
+    rate_limit_retries: int = Field(default=0, ge=0)
+    http_requests: int = Field(default=0, ge=0)
+
+    @classmethod
+    def load(
+        cls, path: Path, provider: GroqCoachProvider, selected: list[CoachPrompt], seed: int
+    ) -> ReviewProgress:
+        digest = hashlib.sha256()
+        for part in ("groq-single-review-v1", provider.model, str(seed)):
+            digest.update(part.encode() + b"\0")
+        for prompt in selected:
+            digest.update(serialize_prompt(prompt).encode() + b"\0")
+        fingerprint = digest.hexdigest()
+        if not path.exists():
+            return cls(fingerprint=fingerprint)
+        try:
+            checkpoint = cls.model_validate_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValidationError) as error:
+            raise ValueError("Review checkpoint is unreadable; use a new output path") from error
+        if checkpoint.fingerprint != fingerprint:
+            raise ValueError("The review checkpoint uses a different model or sample")
+        return checkpoint
+
+    def save(self, path: Path) -> None:
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(self.model_dump_json() + "\n", encoding="utf-8")
+        temporary.replace(path)
+
+    def report(self) -> None:
+        completed = len(self.answers)
+        attempts = completed + self.fallbacks
+        unclear = sum(answer.no_clear_reason for answer in self.answers.values())
+        fallback_rate = self.fallbacks / attempts if attempts else 0
+        unclear_rate = unclear / completed if completed else 0
+        print(
+            f"Fallbacks: {self.fallbacks}/{attempts} ({fallback_rate:.1%}). "
+            f"Claim-guard retries: {self.claim_retries}. "
+            f"HTTP 429 retries: {self.rate_limit_retries}. "
+            f"Groq HTTP requests: {self.http_requests}. "
+            f"No clear reason: {unclear}/{completed} ({unclear_rate:.1%})."
+        )
+
+
+def _write_review(
+    output: Path, selected: list[CoachPrompt], progress: ReviewProgress, model: str
+) -> None:
+    temporary = output.with_suffix(".csv.tmp")
+    with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
+        review = csv.writer(handle)
+        review.writerow(
+            (
+                "case",
+                "fen",
+                "played_san",
+                "eval_before_cp",
+                "eval_after_cp",
+                "preferred_line_san",
+                "reply_line_san",
+                "engine",
+                "depth",
+                "model",
+                "answer",
+                "factual_error",
+                "useful",
+                "comment",
+            )
+        )
+        for number, prompt in enumerate(selected, start=1):
+            position = prompt.positions[0]
+            review.writerow(
+                (
+                    number,
+                    position.fen,
+                    position.played_line.san[0],
+                    position.eval_before_cp,
+                    position.eval_after_cp,
+                    " ".join(position.preferred.san),
+                    " ".join(position.played_line.san[1:]),
+                    prompt.engine_name,
+                    prompt.depth,
+                    model,
+                    progress.answers[number].text,
+                    "",
+                    "",
+                    "",
+                )
+            )
+    # The completed sheet is created in one step, with no partial rows exposed.
+    temporary.replace(output)
+
+
 def generate_review(
     session: Session,
     tune_sheet: Path,
@@ -92,135 +200,70 @@ def generate_review(
     depth: int,
     limit: int = 30,
     seed: int = 42,
-    provider: CoachProvider | None = None,
-    require_paid: bool = False,
+    provider: CoachProvider,
 ) -> int:
-    """Generate both conditions for each selected position without adding reviewer results."""
+    """Write one guarded Groq answer per distinct position, leaving reviewer fields empty."""
+    if not isinstance(provider, GroqCoachProvider):
+        raise ValueError("A coach review requires Groq")
     if limit < 1:
         raise ValueError("Review limit must be positive")
-    if require_paid and (provider is None or provider.name != "openai"):
-        raise ValueError("A paid review requires OpenAI. Set LLM_PROVIDER=openai in .env.")
-    key_path = output.with_suffix(".key.csv")
-    if output.exists() or key_path.exists() or key_path == output:
-        raise ValueError("Choose a new review output path")
+    if output.suffix.lower() != ".csv" or output.exists():
+        raise ValueError("Choose a new CSV review output path")
 
-    rng = random.Random(seed)
     available = _prompts(session, _tune_keys(tune_sheet), engine_version, depth)
     if len(available) < limit:
         raise ValueError(f"Found only {len(available)} usable tune positions; need {limit}")
-    # Prefer positions where retrieval can help. Keep the rest if needed for sample size.
-    rng.shuffle(available)
-    available.sort(key=lambda prompt: not prompt.notes)
-    selected = available[:limit]
-    rng.shuffle(selected)
-    coach = Coach(provider or MockCoachProvider())
-    paired: list[tuple[CoachPrompt, list[tuple[str, CoachResult]]]] = []
-    for number, prompt in enumerate(selected, start=1):
-        variants = [("with_notes", prompt), ("without_notes", replace(prompt, notes=()))]
-        rng.shuffle(variants)
-        answers: list[tuple[str, CoachResult]] = []
-        for name, variant in variants:
-            answer = coach.explain(variant)
-            if require_paid and answer.provider != "openai":
-                raise ValueError(
-                    f"Position {number} did not get a valid answer from OpenAI. "
-                    "Review files were not written."
-                )
-            answers.append((name, answer))
-        paired.append((prompt, answers))
-
+    selected = random.Random(seed).sample(available, limit)
+    coach = Coach(provider)
+    progress_path = output.with_suffix(".progress.json")
+    progress = ReviewProgress.load(progress_path, provider, selected, seed)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with (
-        output.open("x", encoding="utf-8", newline="") as handle,
-        key_path.open("x", encoding="utf-8", newline="") as key_handle,
-    ):
-        review, key = csv.writer(handle), csv.writer(key_handle)
-        review.writerow(
-            (
-                "case",
-                "fen",
-                "played_uci",
-                "eval_before_cp",
-                "eval_after_cp",
-                "best_line_uci",
-                "reply_line_uci",
-                "answer_a",
-                "answer_b",
-                "errors_a",
-                "errors_b",
-                "preferred",
-                "notes",
+
+    for number, prompt in enumerate(selected, start=1):
+        if number in progress.answers:
+            continue
+        initial_requests, initial_retries = provider.http_requests, provider.rate_limit_retries
+        answer = coach.explain(prompt)
+        progress.http_requests += provider.http_requests - initial_requests
+        progress.rate_limit_retries += provider.rate_limit_retries - initial_retries
+        progress.claim_retries += answer.attempts - 1
+        accepted = answer.provider == provider.name and answer.model == provider.model
+        if accepted:
+            progress.answers[number] = ReviewedAnswer(
+                text=_answer(answer),
+                no_clear_reason=any(fact.endswith("-uncertain") for fact in answer.evidence_ids),
             )
-        )
-        key.writerow(
-            (
-                "case",
-                "variant_a",
-                "variant_b",
-                "notes_available",
-                "provider_a",
-                "provider_b",
-                "guard_rejections_a",
-                "guard_rejections_b",
+        else:
+            progress.fallbacks += 1
+        progress.save(progress_path)
+        if not accepted:
+            progress.report()
+            raise ValueError(
+                f"Position {number} did not get a valid answer from Groq. "
+                "The final CSV has not been written. Run the same command to resume."
             )
-        )
-        for number, (prompt, answers) in enumerate(paired, start=1):
-            (a_name, a), (b_name, b) = answers
-            position = prompt.positions[0]
-            review.writerow(
-                (
-                    number,
-                    position.fen,
-                    position.played,
-                    position.eval_before_cp,
-                    position.eval_after_cp,
-                    " ".join(position.best_line),
-                    " ".join(position.reply_line),
-                    _answer(a),
-                    _answer(b),
-                    "",
-                    "",
-                    "",
-                    "",
-                )
-            )
-            key.writerow(
-                (
-                    number,
-                    a_name,
-                    b_name,
-                    len(prompt.notes),
-                    a.provider,
-                    b.provider,
-                    a.guard_rejections,
-                    b.guard_rejections,
-                )
-            )
+
+    _write_review(output, selected, progress, provider.model)
+    progress.report()
     return len(selected)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tune-sheet", type=Path, required=True)
-    parser.add_argument("--output", type=Path, default=Path("data/raw/coach_review.csv"))
+    parser.add_argument("--output", type=Path, default=Path("data/raw/coach_review.groq.csv"))
     parser.add_argument("--engine-version", required=True)
     parser.add_argument("--depth", type=int, required=True)
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--use-configured-provider",
-        action="store_true",
-        help="Require both answers to come from the configured OpenAI provider",
-    )
+    parser.add_argument("--use-configured-provider", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     settings = get_settings()
+    if settings.llm_provider != "groq":
+        parser.error("The coach review requires LLM_PROVIDER=groq and a Groq key in .env")
     engine = make_engine(settings.database_url)
     try:
-        provider: CoachProvider = MockCoachProvider()
-        if args.use_configured_provider:
-            if settings.llm_provider != "openai":
-                raise ValueError("A paid review requires OpenAI. Set LLM_PROVIDER=openai in .env.")
-            provider = OpenAICoachProvider.from_settings(settings, engine)
+        provider = GroqCoachProvider.from_settings(settings, engine)
         with Session(engine) as session:
             count = generate_review(
                 session,
@@ -231,13 +274,12 @@ def main() -> None:
                 limit=args.limit,
                 seed=args.seed,
                 provider=provider,
-                require_paid=args.use_configured_provider,
             )
     except ValueError as error:
         parser.error(str(error))
     finally:
         engine.dispose()
-    print(f"Wrote {count} paired positions to {args.output} using {provider.name}.")
+    print(f"Wrote {count} private explanations to {args.output} using {provider.model}.")
 
 
 if __name__ == "__main__":

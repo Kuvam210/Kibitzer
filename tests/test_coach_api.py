@@ -1,4 +1,5 @@
 import csv
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,8 +18,10 @@ from chess_tracker.coach import Coach, MockCoachProvider, build_prompt
 from chess_tracker.coach_eval import generate_review
 from chess_tracker.coach_provider import OpenAICoachProvider, UsageLedger
 from chess_tracker.config import Settings
+from chess_tracker.groq_provider import GroqCoachProvider
 from chess_tracker.models import CoachUsage, Game
 from test_coach import fork_position, profile
+from test_groq_provider import Clock
 
 
 @pytest.fixture
@@ -112,11 +115,12 @@ def test_budget_persists_on_restart_and_times_out_safely(coach_db: tuple[str, in
 def test_usage_migration_can_be_downgraded(coach_db: tuple[str, int]) -> None:
     url, _ = coach_db
     engine = create_engine(url)
-    assert "coach_usage" in inspect(engine).get_table_names()
+    provider_tables = {"coach_usage", "coach_groq_requests", "coach_groq_answers"}
+    assert provider_tables.issubset(inspect(engine).get_table_names())
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", url)
     command.downgrade(cfg, "0005_analysis_v2")
-    assert "coach_usage" not in inspect(engine).get_table_names()
+    assert provider_tables.isdisjoint(inspect(engine).get_table_names())
     assert "games" in inspect(engine).get_table_names()
     engine.dispose()
 
@@ -134,67 +138,151 @@ def test_concurrent_paid_requests_share_the_same_daily_cap(coach_db: tuple[str, 
     engine.dispose()
 
 
-def test_review_pairs_the_same_tune_position_and_leaves_human_fields_blank(
-    coach_db: tuple[str, int], tmp_path: Path
+GROQ_FIXTURE_MODEL = "openai/gpt-oss-20b"
+
+
+def _valid_groq_answer(ply: int, *, uncertain: bool = False) -> httpx.Response:
+    consequence = "uncertain" if uncertain else "fork"
+    definitions = [] if uncertain else ["fork"]
+    raw = json.dumps(
+        {
+            "facts": [f"p{ply}-{suffix}" for suffix in ("eval", "best", "reply", consequence)],
+            "definitions": definitions,
+        }
+    )
+    return httpx.Response(
+        200, json={"model": GROQ_FIXTURE_MODEL, "choices": [{"message": {"content": raw}}]}
+    )
+
+
+def test_single_review_uses_only_tune_and_leaves_three_human_fields_blank(
+    coach_db: tuple[str, int], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     url, _ = coach_db
     engine = create_engine(url)
-    input_sheet, output = tmp_path / "tune.csv", tmp_path / "review.csv"
-    with input_sheet.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(("split", "fen"))
-        writer.writerow(("heldout", fork_position().fen))
-    with Session(engine) as session:
+    source, output = tmp_path / "tune.csv", tmp_path / "review.csv"
+    fen = fork_position().fen
+    source.write_text(f"split,fen\nheldout,{fen}\ntune,{fen}\n", encoding="utf-8")
+    settings = Settings.model_validate({"llm_provider": "groq", "llm_api_key": "fixture-key"})
+    calls: list[httpx.Request] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return _valid_groq_answer(1)
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client, Session(engine) as session:
+        provider = GroqCoachProvider.from_settings(settings, engine, client=client)
         with pytest.raises(ValueError, match="only 0 usable"):
-            generate_review(session, input_sheet, output, limit=1, engine_version="19", depth=20)
-        assert not output.exists()
-        with input_sheet.open("a", newline="", encoding="utf-8") as handle:
-            csv.writer(handle).writerow(("tune", fork_position().fen))
+            generate_review(
+                session, source, output, provider=provider, engine_version="19", depth=20, limit=1
+            )
+        assert not calls and not output.exists()
+        source.write_text(f"split,fen\ntune,{fen}\n", encoding="utf-8")
         assert (
-            generate_review(session, input_sheet, output, limit=1, engine_version="19", depth=20)
+            generate_review(
+                session, source, output, provider=provider, engine_version="19", depth=20, limit=1
+            )
             == 1
         )
     with output.open(encoding="utf-8", newline="") as handle:
-        row = next(csv.DictReader(handle))
-    assert row["errors_a"] == row["errors_b"] == row["preferred"] == row["notes"] == ""
-    assert "Nc7+" in row["answer_a"] and "Nc7+" in row["answer_b"]
-    assert sorted("CC BY-SA" in row[column] for column in ("answer_a", "answer_b")) == [False, True]
-    assert output.with_suffix(".key.csv").exists()
+        (row,) = csv.DictReader(handle)
+    assert row["factual_error"] == row["useful"] == row["comment"] == ""
+    assert "Nc7+" in row["answer"] and "CC BY-SA" in row["answer"]
+    assert row["model"] == GROQ_FIXTURE_MODEL
+    assert "answer_a" not in row and not output.with_suffix(".key.csv").exists()
+    assert len(calls) == 1
+    assert "No clear reason: 0/1" in capsys.readouterr().out
     engine.dispose()
 
 
-def test_paid_review_rejects_mock_and_does_not_publish_a_partial_template_sheet(
-    coach_db: tuple[str, int], tmp_path: Path
-) -> None:
-    url, _ = coach_db
-    engine = create_engine(url)
-    tune, output = tmp_path / "tune.csv", tmp_path / "paid.csv"
-    with tune.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(("split", "fen"))
-        writer.writerow(("tune", fork_position().fen))
-    with Session(engine) as session:
-        with pytest.raises(ValueError, match="requires OpenAI"):
-            generate_review(
-                session, tune, output, limit=1, engine_version="19", depth=20, require_paid=True
-            )
-        # The first paid answer succeeds. The other arm hits the guard twice.
-        scripted = MockCoachProvider(
-            ['{"facts":["p1-eval"],"definitions":[]}', '{"facts":["unknown"]}', "{}"]
+def test_groq_review_rejects_a_mock_provider(coach_db: tuple[str, int], tmp_path: Path) -> None:
+    engine = create_engine(coach_db[0])
+    provider = MockCoachProvider()
+    with Session(engine) as session, pytest.raises(ValueError, match="requires Groq"):
+        generate_review(
+            session,
+            tmp_path / "tune.csv",
+            tmp_path / "review.csv",
+            engine_version="19",
+            depth=20,
+            provider=provider,
         )
-        scripted.name = "openai"
-        with pytest.raises(ValueError, match="answer from OpenAI"):
-            generate_review(
+    assert not provider.requests
+    engine.dispose()
+
+
+def test_groq_review_resumes_and_reports_guard_and_rate_limit_retries(
+    coach_db: tuple[str, int], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url, game_id = coach_db
+    engine = create_engine(url)
+    source, output = tmp_path / "tune.csv", tmp_path / "review.csv"
+    second = fork_position()
+    second.ply = 3
+    second_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    second.fen = second_fen
+    second.uci = "e2e4"
+    second.best_line_uci = ["d2d4", "d7d5"]
+    second.refutation_line_uci = ["e7e5"]
+    source.write_text(
+        f"split,fen\ntune,{fork_position().fen}\ntune,{second.fen}\n", encoding="utf-8"
+    )
+    with Session(engine) as session:
+        game = session.get(Game, game_id)
+        assert game is not None
+        game.analyses[0].moves.append(second)
+        session.commit()
+    invalid = httpx.Response(
+        200, json={"model": GROQ_FIXTURE_MODEL, "choices": [{"message": {"content": "{}"}}]}
+    )
+    replies = iter(
+        (
+            _valid_groq_answer(1),
+            httpx.Response(503),
+            httpx.Response(429, headers={"Retry-After": "1"}),
+            invalid,
+            _valid_groq_answer(3, uncertain=True),
+        )
+    )
+    calls: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return next(replies)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client, Session(engine) as session:
+        config = Settings.model_validate({"llm_provider": "groq", "llm_api_key": "fixture-key"})
+        clock = Clock()
+
+        def run(provider_settings: Settings) -> int:
+            return generate_review(
                 session,
-                tune,
+                source,
                 output,
-                limit=1,
                 engine_version="19",
                 depth=20,
-                provider=scripted,
-                require_paid=True,
+                limit=2,
+                provider=GroqCoachProvider.from_settings(
+                    provider_settings, engine, client=client, clock=clock.time, sleep=clock.sleep
+                ),
             )
-        assert len(scripted.requests) == 3
-    assert not output.exists()
-    assert not output.with_suffix(".key.csv").exists()
+
+        with pytest.raises(ValueError, match="valid answer from Groq"):
+            run(config)
+        assert not output.exists()
+        changed = config.model_copy(update={"llm_model": "qwen/qwen3.8-27b"})
+        with pytest.raises(ValueError, match="different model or sample"):
+            run(changed)
+        assert run(config) == 2
+    assert len(calls) == 5
+    with output.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert {row["fen"] for row in rows} == {fork_position().fen, second_fen}
+    assert {row["model"] for row in rows} == {GROQ_FIXTURE_MODEL}
+    report = capsys.readouterr().out
+    assert "Fallbacks: 1/3" in report
+    assert "Claim-guard retries: 1" in report
+    assert "HTTP 429 retries: 1" in report
+    assert "Groq HTTP requests: 5" in report
+    assert "No clear reason: 1/2" in report
     engine.dispose()

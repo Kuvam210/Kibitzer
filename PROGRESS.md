@@ -139,3 +139,16 @@
 - The personal API explains a stored move and summarizes the tracked player's game. It verifies Stockfish lines, detects board features, and retrieves nine attributed glossary definitions. Provider proposals can only select supplied facts and relevant definitions. The guard logs rejections, retries once, and uses an engine template if needed. The optional paid adapter reserves each request against a persistent UTC cap.
 - Verified both endpoints by running the server locally and calling them with the mock against stored depth-20 Stockfish analyses. The test suite had 143 passes and 5 skips. Ruff lint/format, mypy, and pip-audit passed. The migration tests cover up/down and concurrent paid reservations.
 - Generated 30 paired tune positions and 60 mock answers in `data/raw/coach_review.m5.csv`. All 30 had at least one retrieved definition available. The sheet and its key stay local. The human review is pending, and the paid provider needs an owner-supplied local API key and budget if we run a live check.
+
+## 2027-01-02 — Groq free-plan coach
+
+- Branched from the PR #10 merge on `main`. Added a Groq adapter with a configurable model, a durable request and token ledger, and a cache of accepted responses. The coach retains the same claim guard and template fallback.
+- The private A/B reviewer can resume with the same sample and model. It publishes the blinded sheet and separate key after every answer passes the guard, and reports the fallback rate across resumes.
+- The local offline suite passed with 156 tests and 5 opt-in live checks skipped. Mocked Groq responses exercised throttling, claim validation, model identity, and resuming an interrupted review. The owner requested one live explanation for approval before running the 30-position review.
+
+## 2027-01-02 — Coach continuation and consequence checks
+
+- Required both legal SAN continuations and the mover's evaluation change in each result. The coach compares consequences from the two lines and explicitly reports when the short variations cannot explain the score drop. The template uses the same evidence.
+- Added a synthetic `Qxf4` regression and repeated the rejection check against the original local position. Tests also cover material accounting, mate, a comparative pawn feature, missing replies, and a terminal move.
+- Local validation finished with 163 tests passed and 5 opt-in checks skipped. Ruff, mypy, pip-audit, and pre-commit passed. In the three live Groq examples, one answer needed a guard retry and all three were accepted with zero template fallbacks. Two cases came from the private tune set and one was a constructed pawn ending evaluated by Stockfish 19 at depth 20.
+- With the stricter evidence, 2 of the 50 usable private tune positions currently offer a grounded glossary definition. Cases without a definition cannot measure the effect of notes in the planned review.
