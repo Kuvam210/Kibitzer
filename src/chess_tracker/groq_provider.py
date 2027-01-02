@@ -216,6 +216,11 @@ class GroqCoachProvider:
                 self._state.settle(request_id, cooldown=delay)
                 logger.warning("coach_groq_rate_limited retry_after_seconds=%.3f", delay)
                 continue
+            if response.status_code == 400 and _rejected_json(response):
+                # Groq can reject generated JSON before returning a completion. Treat that
+                # as malformed model output so the coach applies its usual single retry.
+                logger.warning("coach_groq_json_rejected")
+                return ""
             response.raise_for_status()
             payload = response.json()
             if payload["model"] != self.model:
@@ -239,6 +244,18 @@ def _retry_delay(value: str | None, attempt: int) -> float:
             if math.isfinite(seconds) and seconds >= 0:
                 return max(1.0, seconds)
     return float(min(2 ** (attempt + 1), 30))
+
+
+def _rejected_json(response: httpx.Response) -> bool:
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    return isinstance(error, dict) and error.get("code") in {
+        "json_validate_failed",
+        "json_validation_failed",
+    }
 
 
 def _accepted(prompt: CoachPrompt, raw: str) -> bool:

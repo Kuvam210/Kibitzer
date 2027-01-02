@@ -160,3 +160,20 @@ def test_guard_retries_bad_groq_output_and_only_caches_accepted_response(tmp_pat
         assert result.guard_rejections == 1 and result.provider == "groq"
         assert Coach(provider).explain(prompt).guard_rejections == 0
     engine.dispose()
+
+
+def test_groq_json_mode_rejection_uses_the_claim_guard_retry(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{(tmp_path / 'groq.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    replies = iter(
+        (
+            httpx.Response(400, json={"error": {"code": "json_validate_failed"}}),
+            response(),
+        )
+    )
+    with httpx.Client(transport=httpx.MockTransport(lambda _: next(replies))) as client:
+        provider = GroqCoachProvider.from_settings(settings(), engine, client=client)
+        result = Coach(provider).explain(build_prompt(profile(), [fork_position()]))
+        assert result.provider == "groq" and result.guard_rejections == 1
+        assert provider.http_requests == 2 and provider.rate_limit_retries == 0
+    engine.dispose()
