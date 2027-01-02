@@ -48,6 +48,7 @@ Each item has an acceptance check. Status is `todo`, `doing`, `done`, or `blocke
 - [x] `done` Licensed concept knowledge base — nine motif notes use a verified glossary with attribution and CC BY-SA 4.0 links recorded in `DECISIONS.md`.
 - [x] `done` Grounded provider interface — completed Stockfish scores and legal lines, board features, and only definitions for detected motifs. The default mock and optional paid adapter share the interface.
 - [x] `done` Evidence-bound explanations — reject unknown IDs, unsupported definitions, and free text. Retry once and log rejections and template fallbacks. Test that missing engine evidence never reaches the provider.
+- [x] `done` Flag re-verification — preserve saved scores and labels, store cold deeper comparisons, and default the weakness report and coach to stable or unchecked results. Cover migration, idempotency and exclusion counts with tests.
 - [x] `done` Summaries and usage controls — whole-game summaries use the tracked player's engine records. Paid requests reserve against a persistent UTC daily cap before dispatch.
 - [ ] `blocked` Human coach evaluation — the owner marks factual errors and usefulness on 30 single-answer Groq explanations from distinct tune positions. Report the returned counts after review.
 - [ ] `blocked` M5 gate — the revised explanations passed three live Groq examples. Human marking and CI are required for acceptance.
