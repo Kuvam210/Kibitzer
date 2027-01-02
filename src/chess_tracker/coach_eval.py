@@ -6,10 +6,13 @@ import argparse
 import csv
 import hashlib
 import random
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 
+import chess.engine
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import and_, or_, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.orm import Session
 
 from chess_tracker.coach import (
@@ -20,6 +23,7 @@ from chess_tracker.coach import (
     build_prompt,
 )
 from chess_tracker.coach_chat import serialize_prompt
+from chess_tracker.coach_verification import VerifiedEvidence, verify_evidence
 from chess_tracker.config import get_settings
 from chess_tracker.database import make_engine
 from chess_tracker.groq_provider import GroqCoachProvider
@@ -41,14 +45,9 @@ def _tune_keys(path: Path) -> set[str]:
         return tune - heldout
 
 
-def _prompts(
-    session: Session,
-    tune_keys: set[str],
-    engine_version: str,
-    depth: int,
-) -> list[CoachPrompt]:
+def _review_query(engine_version: str, depth: int) -> Select[tuple[int, str]]:
     # Read only IDs and position keys until a row is known to be in tune.
-    query = (
+    return (
         select(MoveAnalysis.id, MoveAnalysis.fen)
         .join(GameAnalysis, MoveAnalysis.analysis_id == GameAnalysis.id)
         .join(Game, GameAnalysis.game_id == Game.id)
@@ -64,9 +63,14 @@ def _prompts(
         )
         .order_by(MoveAnalysis.id)
     )
+
+
+def _prompts(
+    session: Session, tune_keys: set[str], engine_version: str, depth: int
+) -> list[CoachPrompt]:
     prompts: list[CoachPrompt] = []
     seen: set[str] = set()
-    for move_id, fen in session.execute(query):
+    for move_id, fen in session.execute(_review_query(engine_version, depth)):
         key = _position_key(fen)
         if key not in tune_keys or key in seen:
             continue
@@ -82,6 +86,64 @@ def _prompts(
     return prompts
 
 
+def _replay_positions(
+    session: Session, path: Path, tune_keys: set[str], engine_version: str, depth: int, limit: int
+) -> list[tuple[MoveAnalysis, CoachPrompt]]:
+    fields = {
+        "case",
+        "fen",
+        "played_san",
+        "eval_before_cp",
+        "eval_after_cp",
+        "preferred_line_san",
+        "reply_line_san",
+    }
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not fields.issubset(reader.fieldnames or ()):
+            raise ValueError("The prior review is missing position evidence")
+        rows = list(reader)
+    if len(rows) != limit or any(row["case"] != str(i) for i, row in enumerate(rows, 1)):
+        raise ValueError("The replay needs the complete prior review in its original case order")
+    keys = {_position_key(row["fen"]) for row in rows}
+    if not keys <= tune_keys:
+        raise ValueError("The prior review contains a position outside the tune set")
+    if len(keys) != len(rows):
+        raise ValueError("The prior review contains repeated positions")
+
+    ids: dict[str, list[int]] = {}
+    query = _review_query(engine_version, depth).where(
+        MoveAnalysis.fen.in_([r["fen"] for r in rows])
+    )
+    for move_id, fen in session.execute(query):
+        ids.setdefault(fen, []).append(move_id)
+    matched = []
+    for row in rows:
+        candidates = (session.get(MoveAnalysis, move_id) for move_id in ids.get(row["fen"], ()))
+        for move in candidates:
+            if move is None or (move.san, str(move.eval_before_cp), str(move.eval_after_cp)) != (
+                row["played_san"],
+                row["eval_before_cp"],
+                row["eval_after_cp"],
+            ):
+                continue
+            try:
+                prompt = build_prompt(move.analysis, [move])
+            except ValueError:
+                continue
+            position = prompt.positions[0]
+            if (" ".join(position.preferred.san), " ".join(position.played_line.san[1:])) != (
+                row["preferred_line_san"],
+                row["reply_line_san"],
+            ):
+                continue
+            matched.append((move, prompt))
+            break
+        else:
+            raise ValueError(f"Could not match prior tune case {row['case']} to stored analysis")
+    return matched
+
+
 def _answer(result: CoachResult) -> str:
     definitions = [
         f"{note.term}: {note.definition} {note.attribution}. {note.source} {note.license_url}"
@@ -93,6 +155,10 @@ def _answer(result: CoachResult) -> str:
 class ReviewedAnswer(BaseModel):
     text: str
     no_clear_reason: bool
+    evaluation_unstable: bool = False
+    verification_depth: int | None = None
+    preferred_san: str | None = None
+    reply_san: str | None = None
 
 
 class ReviewProgress(BaseModel):
@@ -105,10 +171,17 @@ class ReviewProgress(BaseModel):
 
     @classmethod
     def load(
-        cls, path: Path, provider: GroqCoachProvider, selected: list[CoachPrompt], seed: int
+        cls,
+        path: Path,
+        provider: GroqCoachProvider,
+        selected: list[CoachPrompt],
+        seed: int,
+        *,
+        verified: bool = False,
     ) -> ReviewProgress:
         digest = hashlib.sha256()
-        for part in ("groq-single-review-v1", provider.model, str(seed)):
+        version = "groq-verified-review-v1" if verified else "groq-single-review-v1"
+        for part in (version, provider.model, str(seed)):
             digest.update(part.encode() + b"\0")
         for prompt in selected:
             digest.update(serialize_prompt(prompt).encode() + b"\0")
@@ -132,6 +205,7 @@ class ReviewProgress(BaseModel):
         completed = len(self.answers)
         attempts = completed + self.fallbacks
         unclear = sum(answer.no_clear_reason for answer in self.answers.values())
+        unstable = sum(answer.evaluation_unstable for answer in self.answers.values())
         fallback_rate = self.fallbacks / attempts if attempts else 0
         unclear_rate = unclear / completed if completed else 0
         print(
@@ -139,7 +213,8 @@ class ReviewProgress(BaseModel):
             f"Claim-guard retries: {self.claim_retries}. "
             f"HTTP 429 retries: {self.rate_limit_retries}. "
             f"Groq HTTP requests: {self.http_requests}. "
-            f"No clear reason: {unclear}/{completed} ({unclear_rate:.1%})."
+            f"No clear reason: {unclear}/{completed} ({unclear_rate:.1%}). "
+            f"Evaluation unstable: {unstable}/{completed}."
         )
 
 
@@ -160,6 +235,8 @@ def _write_review(
                 "reply_line_san",
                 "engine",
                 "depth",
+                "verification_depth",
+                "evaluation_unstable",
                 "model",
                 "answer",
                 "factual_error",
@@ -169,6 +246,7 @@ def _write_review(
         )
         for number, prompt in enumerate(selected, start=1):
             position = prompt.positions[0]
+            answer = progress.answers[number]
             review.writerow(
                 (
                     number,
@@ -176,12 +254,18 @@ def _write_review(
                     position.played_line.san[0],
                     position.eval_before_cp,
                     position.eval_after_cp,
-                    " ".join(position.preferred.san),
-                    " ".join(position.played_line.san[1:]),
+                    answer.preferred_san
+                    if answer.preferred_san is not None
+                    else " ".join(position.preferred.san),
+                    answer.reply_san
+                    if answer.reply_san is not None
+                    else " ".join(position.played_line.san[1:]),
                     prompt.engine_name,
                     prompt.depth,
+                    answer.verification_depth,
+                    "yes" if answer.evaluation_unstable else "",
                     model,
-                    progress.answers[number].text,
+                    answer.text,
                     "",
                     "",
                     "",
@@ -201,6 +285,8 @@ def generate_review(
     limit: int = 30,
     seed: int = 42,
     provider: CoachProvider,
+    replay: Path | None = None,
+    verify: Callable[[GameAnalysis, MoveAnalysis], VerifiedEvidence] | None = None,
 ) -> int:
     """Write one guarded Groq answer per distinct position, leaving reviewer fields empty."""
     if not isinstance(provider, GroqCoachProvider):
@@ -210,18 +296,33 @@ def generate_review(
     if output.suffix.lower() != ".csv" or output.exists():
         raise ValueError("Choose a new CSV review output path")
 
-    available = _prompts(session, _tune_keys(tune_sheet), engine_version, depth)
-    if len(available) < limit:
-        raise ValueError(f"Found only {len(available)} usable tune positions; need {limit}")
-    selected = random.Random(seed).sample(available, limit)
+    if (replay is None) != (verify is None):
+        raise ValueError("A verified run requires the prior review and a Stockfish verifier")
+    keys = _tune_keys(tune_sheet)
+    matched = []
+    if replay is None:
+        available = _prompts(session, keys, engine_version, depth)
+        if len(available) < limit:
+            raise ValueError(f"Found only {len(available)} usable tune positions; need {limit}")
+        selected = random.Random(seed).sample(available, limit)
+    else:
+        matched = _replay_positions(session, replay, keys, engine_version, depth, limit)
+        selected = [prompt for _, prompt in matched]
     coach = Coach(provider)
     progress_path = output.with_suffix(".progress.json")
-    progress = ReviewProgress.load(progress_path, provider, selected, seed)
+    progress = ReviewProgress.load(
+        progress_path, provider, selected, seed, verified=verify is not None
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
 
     for number, prompt in enumerate(selected, start=1):
         if number in progress.answers:
             continue
+        evidence = None
+        if verify is not None:
+            move = matched[number - 1][0]
+            evidence = verify(move.analysis, move)
+            prompt = build_prompt(move.analysis, [move], verified=evidence)
         initial_requests, initial_retries = provider.http_requests, provider.rate_limit_retries
         answer = coach.explain(prompt)
         progress.http_requests += provider.http_requests - initial_requests
@@ -229,9 +330,14 @@ def generate_review(
         progress.claim_retries += answer.attempts - 1
         accepted = answer.provider == provider.name and answer.model == provider.model
         if accepted:
+            position = prompt.positions[0]
             progress.answers[number] = ReviewedAnswer(
                 text=_answer(answer),
                 no_clear_reason=any(fact.endswith("-uncertain") for fact in answer.evidence_ids),
+                evaluation_unstable=evidence is not None and evidence.unstable,
+                verification_depth=evidence.depth if evidence is not None else None,
+                preferred_san=" ".join(position.preferred.san),
+                reply_san=" ".join(position.played_line.san[1:]),
             )
         else:
             progress.fallbacks += 1
@@ -256,6 +362,11 @@ def main() -> None:
     parser.add_argument("--depth", type=int, required=True)
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--replay-review",
+        type=Path,
+        help="Verify the exact tune sample in an existing review with local Stockfish",
+    )
     parser.add_argument("--use-configured-provider", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     settings = get_settings()
@@ -264,7 +375,17 @@ def main() -> None:
     engine = make_engine(settings.database_url)
     try:
         provider = GroqCoachProvider.from_settings(settings, engine)
-        with Session(engine) as session:
+        with ExitStack() as resources, Session(engine) as session:
+            verifier = None
+            if args.replay_review is not None:
+                local = resources.enter_context(
+                    chess.engine.SimpleEngine.popen_uci(settings.stockfish_path)
+                )
+                local.configure({"Threads": 1, "Hash": 32})
+
+                def verifier(analysis: GameAnalysis, move: MoveAnalysis) -> VerifiedEvidence:
+                    return verify_evidence(local, analysis, move)
+
             count = generate_review(
                 session,
                 args.tune_sheet,
@@ -274,6 +395,8 @@ def main() -> None:
                 limit=args.limit,
                 seed=args.seed,
                 provider=provider,
+                replay=args.replay_review,
+                verify=verifier,
             )
     except ValueError as error:
         parser.error(str(error))
