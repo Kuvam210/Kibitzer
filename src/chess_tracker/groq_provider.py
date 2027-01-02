@@ -141,6 +141,8 @@ class GroqCoachProvider:
             raise ValueError("Groq requires a model and a nonnegative retry limit")
         self._api_key, self.model, self._state = api_key, model.strip(), state
         self._client, self._max_429_retries = client, max_429_retries
+        self.http_requests = 0
+        self.rate_limit_retries = 0
 
     @classmethod
     def from_settings(
@@ -206,6 +208,8 @@ class GroqCoachProvider:
             body["reasoning_effort"] = "low"
         for attempt in range(self._max_429_retries + 1):
             request_id = self._state.reserve(tokens)
+            self.http_requests += 1
+            self.rate_limit_retries += int(attempt > 0)
             response = post_chat(self._client, ENDPOINT, self._api_key, body)
             if response.status_code == 429:
                 delay = _retry_delay(response.headers.get("retry-after"), attempt)
