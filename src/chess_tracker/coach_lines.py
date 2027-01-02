@@ -14,6 +14,8 @@ class Capture:
     mover: str
     piece: str
     value: int
+    square: str
+    line_ply: int
 
 
 @dataclass(frozen=True)
@@ -55,15 +57,24 @@ def line_consequences(
     for index, move in enumerate(line):
         san = board.san(move)
         sans.append(san)
-        if board.is_capture(move):
-            piece = chess.PAWN if board.is_en_passant(move) else board.piece_type_at(move.to_square)
+        is_capture = board.is_capture(move)
+        if is_capture:
+            square = move.to_square
+            if board.is_en_passant(move):
+                square += -8 if board.turn else 8
+            piece = board.piece_type_at(square)
             assert piece is not None
             captures.append(
                 Capture(
-                    san, chess.COLOR_NAMES[board.turn], chess.piece_name(piece), PIECE_VALUE[piece]
+                    san,
+                    chess.COLOR_NAMES[board.turn],
+                    chess.piece_name(piece),
+                    PIECE_VALUE[piece],
+                    chess.square_name(square),
+                    index + 1,
                 )
             )
-        quiet.append(not (board.is_capture(move) or san.endswith(("+", "#")) or move.promotion))
+        quiet.append(not (is_capture or san.endswith(("+", "#")) or move.promotion))
         board.push(move)
         if index == 0:
             immediate_mates = _immediate_mates(board)
@@ -85,6 +96,24 @@ def line_consequences(
         material,
         settled,
     ), board
+
+
+def describe_reply(opponent: str, line: LineConsequences) -> str:
+    """Describe the opponent's immediate reply and their later captures in this line."""
+    if len(line.san) == 1:
+        return "The game ends on the played move, so there is no reply."
+    captures = [c for c in line.captures if c.mover == opponent]
+    first = next((c for c in captures if c.line_ply == 2), None)
+    description = (
+        f"{opponent.title()} takes the {first.square} {first.piece} with {first.san}."
+        if first
+        else f"{opponent.title()} replies with {line.san[1]}."
+    )
+    later = [f"the {c.square} {c.piece} with {c.san}" for c in captures if c is not first]
+    if later:
+        targets = later[0] if len(later) == 1 else ", ".join(later[:-1]) + " and " + later[-1]
+        description += f" Later, {opponent.title()} takes {targets}."
+    return description
 
 
 def _pawn_files(board: chess.Board, color: chess.Color, tag: str) -> set[int]:
@@ -238,10 +267,7 @@ def compare_lines(
                 and preferred_captures[c.mover, c.piece] > played_captures[c.mover, c.piece]
             ]
             text = ""
-            if losses:
-                loss = max(losses, key=lambda c: c.value)
-                text = f"{loss.san} takes {mover}'s {loss.piece}. "
-            elif gains:
+            if not losses and gains:
                 gain = max(gains, key=lambda c: c.value)
                 text = f"{gain.san} takes the opponent's {gain.piece} in the preferred line. "
             units = "point" if gap == 1 else "points"

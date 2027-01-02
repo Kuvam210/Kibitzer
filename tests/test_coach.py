@@ -48,7 +48,7 @@ def test_qxf4_requires_both_san_lines_and_explains_the_material_loss(proposed: l
     for required in ("Qxf4", "Qh5", "g3", "Qh3", "Kf2", "exf4", "Kg7", "+6.00", "-2.00"):
         assert required in result.explanation
     assert "8 points less material" in result.explanation
-    assert "takes Black's queen" in result.explanation
+    assert "White takes the f4 queen with exf4." in result.explanation
     assert "passed pawn" not in result.explanation.lower()
     assert "at ply 32" not in result.explanation.lower()
     assert result.definitions == ()
@@ -87,6 +87,20 @@ def test_positional_note_needs_a_branch_difference_caused_by_the_first_move() ->
     result = Coach(MockCoachProvider()).explain(build_prompt(profile(), [move]))
     assert "do not show a clear reason for the lower evaluation" in result.explanation
     assert result.definitions == ()
+
+
+def test_positional_example_names_the_opponents_reply_capture() -> None:
+    # Constructed Stockfish 19 depth-20 example used in the live smoke check.
+    move = fork_position()
+    move.fen = "8/8/3p2K1/2k1P3/8/8/8/8 w - - 0 1"
+    move.uci = "g6f6"
+    move.eval_before_cp, move.eval_after_cp = 669, 0
+    move.best_line_uci = ["e5e6", "d6d5", "g6f6", "c5d6", "e6e7", "d6d7", "f6f7", "d7c6"]
+    move.refutation_line_uci = ["d6e5", "f6e5", "c5c4", "e5e4", "c4c3", "e4e3", "c3b2"]
+    result = Coach(MockCoachProvider()).explain(build_prompt(profile(), [move]))
+    assert "Black takes the e5 pawn with dxe5." in result.explanation
+    assert "1...dxe5 2. Kxe5 Kc4" in result.explanation
+    assert "White's e-pawn becomes a passed pawn" in result.explanation
 
 
 def test_mock_gets_engine_data_and_only_detected_definitions() -> None:
@@ -217,6 +231,7 @@ def test_material_ledger_handles_en_passant_and_promotion() -> None:
         ("axb8=Q", "rook"),
     ]
     assert evidence.material_balance == 10
+    assert [move.square for move in evidence.captures] == ["d5", "b8"]
     assert not evidence.settled
 
 

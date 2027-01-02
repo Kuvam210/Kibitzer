@@ -12,7 +12,13 @@ import chess
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from chess_tracker.coach_concepts import NOTES, ConceptNote
-from chess_tracker.coach_lines import LineConsequences, LineReason, compare_lines, line_consequences
+from chess_tracker.coach_lines import (
+    LineConsequences,
+    LineReason,
+    compare_lines,
+    describe_reply,
+    line_consequences,
+)
 from chess_tracker.models import GameAnalysis, MoveAnalysis
 from chess_tracker.thresholds import MATE_THRESHOLD_CP
 
@@ -161,11 +167,9 @@ def _position_facts(
     prefix = f"p{move.ply}"
     mover = chess.COLOR_NAMES[board.turn].title()
     before, later = (_score(cp, mover) for cp in (move.eval_before_cp, move.eval_after_cp))
-    reply_text = (
-        f"The reply line is {after.variation_san(reply)}."
-        if reply
-        else "The game ends on the played move, so there is no reply."
-    )
+    reply_text = describe_reply(chess.COLOR_NAMES[after.turn], played_line)
+    if reply:
+        reply_text += f" The reply line is {after.variation_san(reply)}."
     facts = [
         Fact(
             f"{prefix}-eval",
