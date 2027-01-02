@@ -177,3 +177,25 @@ def test_groq_json_mode_rejection_uses_the_claim_guard_retry(tmp_path: Path) -> 
         assert result.provider == "groq" and result.guard_rejections == 1
         assert provider.http_requests == 2 and provider.rate_limit_retries == 0
     engine.dispose()
+
+
+def test_guard_retry_supplies_a_complete_proposal_for_the_same_position(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{(tmp_path / 'groq.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    system_messages: list[str] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        instructions = json.loads(request.content)["messages"][0]["content"]
+        system_messages.append(instructions)
+        if len(system_messages) == 1:
+            return response(raw='{"facts":["p1-eval"],"definitions":[]}')
+        assert "Complete valid example" in instructions
+        assert all(f'"p1-{kind}"' in instructions for kind in ("eval", "best", "reply", "fork"))
+        return response()
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        provider = GroqCoachProvider.from_settings(settings(), engine, client=client)
+        result = Coach(provider).explain(build_prompt(profile(), [fork_position()]))
+        assert result.provider == "groq" and result.guard_rejections == 1
+    assert "Complete valid example" not in system_messages[0]
+    engine.dispose()

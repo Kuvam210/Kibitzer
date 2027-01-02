@@ -302,7 +302,8 @@ def validate_proposal(prompt: CoachPrompt, raw: str) -> _Proposal:
     return proposal
 
 
-def _default_facts(prompt: CoachPrompt) -> list[Fact]:
+def default_facts(prompt: CoachPrompt) -> list[Fact]:
+    """Choose the required facts and the first supported consequence for each position."""
     result = []
     explained = set()
     for fact in prompt.facts:
@@ -329,7 +330,7 @@ class MockCoachProvider:
         scripted = next(self._script, None)
         if scripted is not None:
             return scripted
-        selected = _default_facts(prompt)
+        selected = default_facts(prompt)
         motifs = {fact.motif for fact in selected}
         return json.dumps(
             {
@@ -376,7 +377,7 @@ class Coach:
     @classmethod
     def _fallback(cls, prompt: CoachPrompt, attempts: int, rejected: int) -> CoachResult:
         logger.info("coach_template_used guard_rejections=%d", rejected)
-        template = [fact.id for fact in _default_facts(prompt)]
+        template = [fact.id for fact in default_facts(prompt)]
         return cls._render(
             prompt, _Proposal(facts=template, definitions=[]), "template", None, attempts, rejected
         )

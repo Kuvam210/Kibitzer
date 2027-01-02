@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
 import time
@@ -17,7 +18,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from chess_tracker.coach import CoachPrompt, ProviderUnavailable, validate_proposal
+from chess_tracker.coach import CoachPrompt, ProviderUnavailable, default_facts, validate_proposal
 from chess_tracker.coach_chat import (
     INSTRUCTIONS,
     MAX_OUTPUT_TOKENS,
@@ -172,7 +173,7 @@ class GroqCoachProvider:
                 if cached is not None and _accepted(prompt, cached):
                     logger.info("coach_groq_cache_hit")
                     return cached
-                raw = self._complete_live(data, retry=retry)
+                raw = self._complete_live(prompt, data, retry=retry)
                 if _accepted(prompt, raw):
                     self._state.cache(key, raw)
                 return raw
@@ -194,8 +195,13 @@ class GroqCoachProvider:
             logger.warning("coach_groq_failed type=%s status=%s", type(error).__name__, status)
             raise ProviderUnavailable("Groq coach response unavailable") from error
 
-    def _complete_live(self, data: str, *, retry: bool) -> str:
-        chat = messages(data, retry=retry)
+    def _complete_live(self, prompt: CoachPrompt, data: str, *, retry: bool) -> str:
+        example = None
+        if retry:
+            example = json.dumps(
+                {"facts": [fact.id for fact in default_facts(prompt)], "definitions": []}
+            )
+        chat = messages(data, retry=retry, example=example)
         # UTF-8 bytes plus framing and full output are conservative before usage is known.
         tokens = sum(len(message["content"].encode()) for message in chat) + 512 + MAX_OUTPUT_TOKENS
         body: dict[str, Any] = {

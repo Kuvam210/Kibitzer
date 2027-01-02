@@ -24,12 +24,17 @@ def serialize_prompt(prompt: CoachPrompt) -> str:
     return json.dumps(asdict(prompt), separators=(",", ":"))
 
 
-def messages(data: str, *, retry: bool) -> list[dict[str, str]]:
+def messages(data: str, *, retry: bool, example: str | None = None) -> list[dict[str, str]]:
     instructions = INSTRUCTIONS
     if retry:
         instructions += (
             " The previous answer was rejected. Check all required fact IDs and choices."
         )
+        if example is not None:
+            instructions += (
+                f" Complete valid example for these positions: {example}. "
+                "If you change it, keep every required fact ID and follow the choice rules."
+            )
     return [{"role": "system", "content": instructions}, {"role": "user", "content": data}]
 
 
