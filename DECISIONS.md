@@ -1,5 +1,13 @@
 # Decisions
 
+## 2027-01-02 — Verify coach evidence on the original tune sample
+
+The private review can replay the exact ordered cases from the prior sheet. It checks that every position is still in the tune split and matches the original stored Stockfish lines and scores before starting any new search. The normal coach and background analysis keep their existing entry points. The new review runs one-thread Stockfish at the saved depth plus two, with a fresh hash for each forced root move. It uses a separate CSV so the two sets of answers can be compared directly.
+
+The eight-ply display extends only for a late promotion with a verified counterpart in the other line or an unfinished capture sequence at the cutoff. Count a completed local exchange separately from a board-wide settled material gap. The reply probe checks for a legal capture or short mating threat after a hypothetical pass and compares it with the preferred branch. It skips positions in check and describes the actual response from the played line. If the deeper comparison fails to reproduce a gap of at least 75 cp, or the played and preferred moves coincide, the coach labels the evaluation unstable and omits explanatory consequences. The saved score and classification remain the source of the review sample.
+
+Proposed analysis follow-up for later review. For flagged moves, independently search the preferred and played root moves at the same deeper depth with a fixed Stockfish version, one thread and a cleared hash for each candidate. Repeat at a second depth when the comparison reverses, straddles the mistake threshold or disagrees about mate. Store the two scores and engine/search settings as verification provenance. Keep an unstable status separate from the original move label, and evaluate the effect on labeled data before considering automatic relabeling. This proposal is not part of the worker change set.
+
 ## 2027-01-02 — Review one Groq answer per tune position
 
 Only 2 of 50 usable tune positions have a glossary note supported by a difference between the lines. The other 48 would give the with-notes and without-notes arms identical inputs. Drop the A/B experiment and use a fixed-seed sample of 30 distinct tune positions from the owner's games. The private sheet contains one accepted answer from the configured Groq model per position. The owner marks factual error, usefulness and comments. Report fallbacks, claim-guard and rate-limit retries, and how often the verified lines leave the reason unclear. Human ratings remain pending until the sheet is marked.

@@ -152,3 +152,8 @@
 - Added a synthetic `Qxf4` regression and repeated the rejection check against the original local position. Tests also cover material accounting, mate, a comparative pawn feature, missing replies, and a terminal move.
 - Local validation finished with 163 tests passed and 5 opt-in checks skipped. Ruff, mypy, pip-audit, and pre-commit passed. In the three live Groq examples, one answer needed a guard retry and all three were accepted with zero template fallbacks. Two cases came from the private tune set and one was a constructed pawn ending evaluated by Stockfish 19 at depth 20.
 - With the stricter evidence, 2 of the 50 usable private tune positions currently offer a grounded glossary definition. Cases without a definition cannot measure the effect of notes in the planned review.
+
+## 2027-01-02 — Verify the coach on the same tune positions
+
+- Started from the PR #11 merge. The private review can verify the original ordered sample with Stockfish before asking Groq for an explanation. It compares settled trades, extends when a promotion or unfinished exchange needs more plies, and checks reply threats against the actual continuation.
+- Ran depth, hash-size and warm-order controls on the four tune positions where the drop was uncertain. The review labels evaluations with an unconfirmed drop as unstable. The proposal to re-verify flagged scores in the analysis worker is recorded in DECISIONS.md.
