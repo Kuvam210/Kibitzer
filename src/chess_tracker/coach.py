@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -81,6 +81,7 @@ class CoachResult:
     model: str | None
     attempts: int
     guard_rejections: int
+    excluded_unstable_moves: int = 0
 
 
 class ProviderUnavailable(Exception):
@@ -266,6 +267,7 @@ def build_prompt(
     summary: bool = False,
     search_reply: Callable[[chess.Board], Sequence[str]] | None = None,
     verified: VerifiedEvidence | None = None,
+    unstable_by_ply: Mapping[int, VerifiedEvidence] | None = None,
 ) -> CoachPrompt:
     """Gather stored scores and legal continuations without PGNs or account metadata."""
     if (
@@ -305,7 +307,10 @@ def build_prompt(
     )
     positions = []
     for move in ordered:
-        position, evidence = _position_facts(move, by_ply.get(move.ply + 1), search_reply, verified)
+        verification = verified or (unstable_by_ply or {}).get(move.ply)
+        position, evidence = _position_facts(
+            move, by_ply.get(move.ply + 1), search_reply, verification
+        )
         positions.append(position)
         facts.extend(evidence)
     motifs = {fact.motif for fact in facts}

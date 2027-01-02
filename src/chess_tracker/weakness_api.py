@@ -27,6 +27,7 @@ def weaknesses(
     engine_version: str | None = None,
     depth: int | None = Query(default=None, ge=1, le=40),
     include_decided: bool = False,
+    include_unstable: bool = False,
 ) -> dict[str, Any]:
     """Return ranked weakness patterns for one completed engine profile at a time."""
     timezone_name = timezone or analytics_api.get_settings().user_timezone
@@ -49,4 +50,5 @@ def weaknesses(
         engine_version=engine_version,
         depth=depth,
         include_decided=include_decided,
+        include_unstable=include_unstable,
     )

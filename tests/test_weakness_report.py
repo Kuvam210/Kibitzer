@@ -25,7 +25,8 @@ from chess_tracker.label_sheet import (
     default_provenance_path,
     generate_label_sheet,
 )
-from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.models import Game, GameAnalysis, MoveAnalysis, MoveVerification
+from chess_tracker.move_verification import POLICY_VERSION
 from chess_tracker.weakness_report import MIN_SAMPLE_FOR_SUMMARY, build_weakness_report
 
 
@@ -394,6 +395,49 @@ def test_decided_positions_are_excluded_and_counted_by_default(
     assert defaults["filters"]["include_decided"] is False
     assert inclusive["filters"]["include_decided"] is True
     assert no_match["excluded_decided_mistakes"] == 0
+
+
+def test_report_excludes_current_unstable_flags_after_decided_filter(
+    decided_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = make_engine(decided_db)
+    with Session(engine) as session:
+        analysis = session.scalars(
+            select(GameAnalysis).where(GameAnalysis.depth == 16).order_by(GameAnalysis.game_id)
+        ).first()
+        assert analysis is not None
+        for move in analysis.moves:
+            if move.ply in (4, 11, 13, 17):
+                session.add(
+                    MoveVerification(
+                        move_id=move.id,
+                        policy_version=POLICY_VERSION + int(move.ply == 13),
+                        status="unstable",
+                        reason="below_threshold",
+                        engine_name=analysis.engine_name,
+                        engine_version=analysis.engine_version,
+                        hash_mb=32,
+                        threads=1,
+                        preferred_uci="a2a4",
+                        played_uci=move.uci,
+                        checks=[],
+                    )
+                )
+        session.commit()
+    engine.dispose()
+    monkeypatch.setattr(analytics_api, "get_settings", lambda: Settings(database_url=decided_db))
+    with TestClient(app) as client:
+        path = "/api/weaknesses"
+        default = client.get(path, params={"platform": "lichess"}).json()
+        included = client.get(path, params={"platform": "lichess", "include_unstable": True}).json()
+        decided = client.get(path, params={"platform": "lichess", "include_decided": True}).json()
+        empty = client.get(path, params={"platform": "unknown"}).json()
+    assert (default["total_mistakes"], default["excluded_unstable_mistakes"]) == (5, 1)
+    assert default["excluded_decided_mistakes"] == 3
+    assert "Excluded 1 unstable move." in default["summary"]
+    assert (included["total_mistakes"], included["excluded_unstable_mistakes"]) == (6, 0)
+    assert (decided["total_mistakes"], decided["excluded_unstable_mistakes"]) == (7, 2)
+    assert empty["excluded_unstable_mistakes"] == 0
 
 
 def test_label_sheet_filters_decided_and_preserves_original_tune_positions(

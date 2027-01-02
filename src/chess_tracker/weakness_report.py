@@ -11,8 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from chess_tracker.analytics_api import _profile, _utc
-from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
-from chess_tracker.review_scope import is_already_decided
+from chess_tracker.models import Game, GameAnalysis, MoveAnalysis, MoveVerification
+from chess_tracker.review_scope import is_already_decided, unstable_verification
 from chess_tracker.weaknesses import (
     NO_PATTERN_LABEL,
     PATTERN_LABELS,
@@ -110,6 +110,7 @@ def build_weakness_report(
     engine_version: str | None = None,
     depth: int | None = None,
     include_decided: bool = False,
+    include_unstable: bool = False,
 ) -> dict[str, Any]:
     """Return a ranked weakness report for a single completed engine profile."""
     user_zone = ZoneInfo(timezone_name)
@@ -122,6 +123,7 @@ def build_weakness_report(
         "colour": colour,
         "timezone": timezone_name,
         "include_decided": include_decided,
+        "include_unstable": include_unstable,
     }
     untagged_empty: dict[str, Any] = {
         "label": NO_PATTERN_LABEL,
@@ -140,6 +142,7 @@ def build_weakness_report(
             "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
             "total_mistakes": 0,
             "excluded_decided_mistakes": 0,
+            "excluded_unstable_mistakes": 0,
             "total_mistake_cp_lost": 0,
             "raw_total_mistake_cp_lost": 0,
             "top_n_coverage": {
@@ -194,6 +197,7 @@ def build_weakness_report(
             "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
             "total_mistakes": 0,
             "excluded_decided_mistakes": 0,
+            "excluded_unstable_mistakes": 0,
             "total_mistake_cp_lost": 0,
             "raw_total_mistake_cp_lost": 0,
             "top_n_coverage": {
@@ -211,7 +215,8 @@ def build_weakness_report(
     games = {game.id: game for game, _analysis in selected}
     analyses = {analysis.id: analysis for _game, analysis in selected}
     move_query = (
-        select(MoveAnalysis)
+        select(MoveAnalysis, MoveVerification.move_id)
+        .outerjoin(MoveVerification, unstable_verification())
         .where(
             MoveAnalysis.analysis_id.in_(analyses),
             MoveAnalysis.classification.in_(("mistake", "blunder")),
@@ -236,11 +241,12 @@ def build_weakness_report(
     untagged_examples: list[dict[str, Any]] = []
     total_mistakes = 0
     excluded_decided_mistakes = 0
+    excluded_unstable_mistakes = 0
     total_capped = 0
     total_raw = 0
     mistake_records: list[tuple[int, set[str]]] = []
 
-    for move in session.scalars(move_query):
+    for move, unstable_id in session.execute(move_query):
         game = games[analyses[move.analysis_id].game_id]
         is_white_move = move.ply % 2 == 1
         if game.user_color == "white" and not is_white_move:
@@ -251,6 +257,9 @@ def build_weakness_report(
             continue
         if not include_decided and is_already_decided(move.eval_before_cp, move.eval_after_cp):
             excluded_decided_mistakes += 1
+            continue
+        if not include_unstable and unstable_id is not None:
+            excluded_unstable_mistakes += 1
             continue
 
         evidence = MoveEvidence(
@@ -336,6 +345,10 @@ def build_weakness_report(
         "raw_total_cp_lost": untagged_raw,
         "examples": _sort_examples(untagged_examples),
     }
+    summary = _build_summary(patterns, total_mistakes, top_coverage)
+    if excluded_unstable_mistakes:
+        suffix = "move" if excluded_unstable_mistakes == 1 else "moves"
+        summary += f" Excluded {excluded_unstable_mistakes} unstable {suffix}."
     return {
         "profile": profile_data,
         "filters": filters,
@@ -344,10 +357,11 @@ def build_weakness_report(
         "min_sample_for_summary": MIN_SAMPLE_FOR_SUMMARY,
         "total_mistakes": total_mistakes,
         "excluded_decided_mistakes": excluded_decided_mistakes,
+        "excluded_unstable_mistakes": excluded_unstable_mistakes,
         "total_mistake_cp_lost": total_capped,
         "raw_total_mistake_cp_lost": total_raw,
         "top_n_coverage": top_coverage,
-        "summary": _build_summary(patterns, total_mistakes, top_coverage),
+        "summary": summary,
         "patterns": patterns,
         "untagged": untagged,
     }

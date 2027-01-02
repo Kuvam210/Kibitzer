@@ -1,5 +1,6 @@
 """Coach API for completed local engine analyses."""
 
+from dataclasses import replace
 from typing import Annotated
 
 import chess
@@ -13,8 +14,10 @@ from chess_tracker.analysis_jobs import engine_identity
 from chess_tracker.analytics_api import get_session
 from chess_tracker.coach import Coach, CoachResult, build_prompt
 from chess_tracker.coach_provider import coach_provider
+from chess_tracker.coach_verification import VerifiedEvidence
 from chess_tracker.config import get_settings
-from chess_tracker.models import GameAnalysis, MoveAnalysis
+from chess_tracker.models import GameAnalysis, MoveAnalysis, MoveVerification
+from chess_tracker.move_verification import POLICY_VERSION
 
 router = APIRouter(prefix="/api/coach")
 DbSession = Annotated[Session, Depends(get_session)]
@@ -65,7 +68,43 @@ def _explain(
     include_notes: bool,
     *,
     summary: bool = False,
+    include_unstable: bool = False,
 ) -> CoachResult:
+    unstable = {
+        row.move_id: row
+        for row in session.scalars(
+            select(MoveVerification).where(
+                MoveVerification.move_id.in_([move.id for move in moves]),
+                MoveVerification.policy_version == POLICY_VERSION,
+                MoveVerification.status == "unstable",
+            )
+        )
+    }
+    excluded = 0 if include_unstable else len(unstable)
+    evidence: dict[int, VerifiedEvidence] = {}
+    if include_unstable:
+        for move in moves:
+            if (record := unstable.get(move.id)) is None:
+                continue
+            check = record.checks[0] if record.checks and record.reason != "same_move" else {}
+            evidence[move.ply] = VerifiedEvidence(
+                check.get("depth") or analysis.depth,
+                check.get("preferred_cp"),
+                check.get("played_cp"),
+                (),
+                (),
+                True,
+            )
+    else:
+        moves = [move for move in moves if move.id not in unstable]
+        if excluded and not moves:
+            raise HTTPException(
+                409,
+                {
+                    "message": "No moves remain after excluding unstable evaluations.",
+                    "excluded_unstable_moves": excluded,
+                },
+            )
     settings = get_settings()
     try:
         prompt = build_prompt(
@@ -73,6 +112,7 @@ def _explain(
             moves,
             include_notes=include_notes,
             summary=summary,
+            unstable_by_ply=evidence,
             search_reply=lambda board: _search_reply(board, analysis, settings.stockfish_path),
         )
     except ValueError as error:
@@ -84,7 +124,15 @@ def _explain(
         provider = coach_provider(settings, bind)
     except ValueError as error:
         raise HTTPException(503, str(error)) from error
-    return Coach(provider).explain(prompt)
+    result = Coach(provider).explain(prompt)
+    if not excluded:
+        return result
+    suffix = "move" if excluded == 1 else "moves"
+    return replace(
+        result,
+        excluded_unstable_moves=excluded,
+        explanation=f"{result.explanation} Excluded {excluded} unstable {suffix}.",
+    )
 
 
 @router.post("/games/{game_id}/moves/{ply}")
@@ -95,6 +143,7 @@ def explain_move(
     include_notes: bool = True,
     engine_version: str | None = None,
     depth: Depth = None,
+    include_unstable: bool = False,
 ) -> CoachResult:
     analysis = _completed(session, game_id, engine_version, depth)
     move = session.scalar(
@@ -105,7 +154,7 @@ def explain_move(
     )
     if move is None:
         raise HTTPException(404, "This move has no stored engine analysis")
-    return _explain(session, analysis, [move], include_notes)
+    return _explain(session, analysis, [move], include_notes, include_unstable=include_unstable)
 
 
 @router.post("/games/{game_id}/summary")
@@ -115,10 +164,13 @@ def summarize_game(
     include_notes: bool = True,
     engine_version: str | None = None,
     depth: Depth = None,
+    include_unstable: bool = False,
 ) -> CoachResult:
     analysis = _completed(session, game_id, engine_version, depth)
     color = analysis.game.user_color
     if color not in {"white", "black"}:
         raise HTTPException(409, "This game has no tracked player color")
     moves = [move for move in analysis.moves if (move.ply % 2 == 1) == (color == "white")]
-    return _explain(session, analysis, moves, include_notes, summary=True)
+    return _explain(
+        session, analysis, moves, include_notes, summary=True, include_unstable=include_unstable
+    )

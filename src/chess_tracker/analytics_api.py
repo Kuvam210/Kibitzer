@@ -16,7 +16,7 @@ from chess_tracker import demo_database
 from chess_tracker.analysis import move_accuracy
 from chess_tracker.config import get_settings as get_settings
 from chess_tracker.database import make_engine
-from chess_tracker.models import Game, GameAnalysis, MoveAnalysis
+from chess_tracker.models import Game, GameAnalysis, MoveAnalysis, MoveVerification
 
 router = APIRouter()
 
@@ -31,10 +31,11 @@ def get_session() -> Iterator[Session]:
         engine.dispose()
 
 
-_REQUIRED_DEMO_TABLES = frozenset({"games", "game_analyses", "move_analyses"})
+_REQUIRED_DEMO_TABLES = frozenset({"games", "game_analyses", "move_analyses", "move_verifications"})
 _REQUIRED_DEMO_COLUMNS = {
     GameAnalysis.__tablename__: frozenset(GameAnalysis.__table__.columns.keys()),
     MoveAnalysis.__tablename__: frozenset(MoveAnalysis.__table__.columns.keys()),
+    MoveVerification.__tablename__: frozenset({"move_id", "policy_version", "status"}),
 }
 
 
